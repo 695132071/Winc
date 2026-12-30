@@ -59,7 +59,7 @@ pub(crate) use git::commit::{
     ActionStrip, COMMIT_ROW, CardState, CommitDrawer, CommitGroup, CommitLabels, CommitName,
     CommitOverflow, CommitParts, CommitRow, CommitRows, CommitScope, CommitSort, CommitTarget,
     DRAWER_TOP, HistoryLine, HistoryTarget, MESSAGE_LINE, MESSAGE_PAD, OtherGroup, OtherRow,
-    OtherRows, PeekView, StashLine, SyncState, WorktreeLine,
+    OtherRows, PUSH_GAP, PeekView, StashLine, SyncState, WorktreeLine,
 };
 pub use hover::Hover;
 #[cfg(test)]
@@ -288,7 +288,7 @@ pub enum UserEvent {
     /// 大文件的主选区已读出。
     PluginLargeSelection(plugins::LargeSelection),
     /// 插件按钮的图标已栅格化。
-    PluginIcons(plugins::IconResult),
+    PluginIcons(Box<plugins::IconResult>),
     /// 后台已读取当前项目中的插件设置。
     ProjectPlugins(Box<plugins::ProjectPlugins>),
     /// 后台已读出用户或项目的片段文件。
