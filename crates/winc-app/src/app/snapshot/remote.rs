@@ -76,7 +76,7 @@ fn connection_error_details_preserve_the_output_and_the_form() {
     app.overlays.form_dialog.as_mut().unwrap().error = Some(error.into());
     shoot_if_asked(&mut app, "ssh-error");
     let (_, details) = app.dialog_layout().error.unwrap();
-    app.click_form_dialog(details.x + 1.0, details.y + 1.0);
+    click(&mut app, (details.x + 1.0, details.y + 1.0));
     shoot_if_asked(&mut app, "ssh-details");
     assert!(app.alert_key(&winit::keyboard::Key::Character("c".into()), true));
     assert_eq!(app.clipboard.copied.as_deref(), Some(error));

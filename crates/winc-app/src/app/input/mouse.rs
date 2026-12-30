@@ -62,6 +62,9 @@ impl App {
         if button == MouseButton::Left && self.alert_mouse_up() {
             return;
         }
+        if button == MouseButton::Left && self.form_dialog_mouse_up() {
+            return;
+        }
         if self.popup_mouse_up(button) {
             return;
         }
