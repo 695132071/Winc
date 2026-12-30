@@ -324,6 +324,7 @@ impl App {
                     self.lsp.completion.plugin.reset_selection_moved();
                 }
                 self.show_completion_rows(cursor);
+                let refresh = refresh.or_else(|| self.retry_unmatched(cursor));
                 if !keep_lsp && let Some(trigger) = refresh {
                     self.lsp.completion.due = Some((now + DEBOUNCE, trigger));
                 }

@@ -112,6 +112,23 @@ impl List {
     }
 }
 
+impl App {
+    /// 触发字符打开的列表没有候选符合已输入的标识符时，安排一次普通补全查询。应答替换该列表后
+    /// 不再重复查询。
+    pub(super) fn retry_unmatched(&mut self, current: Cursor) -> Option<CompletionTrigger> {
+        let shown = matches!(
+            self.preview.markdown.suggest.at,
+            Some((_, _, Kind::LanguageServer))
+        );
+        let list = self.lsp.completion.list.as_mut()?;
+        if shown || !list.has_lsp || !list.trigger_character || current.head == current.start {
+            return None;
+        }
+        list.retry_after_trigger = true;
+        Some(CompletionTrigger::Invoked)
+    }
+}
+
 impl PluginState {
     /// 是否有等待插件应答或等待询问的请求。
     pub(super) fn busy(&self) -> bool {
