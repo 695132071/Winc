@@ -3,7 +3,8 @@
 use super::*;
 use crate::app::plugins::code::FileMark;
 use crate::app::plugins::pages::{ItemIcon, TreeItem};
-use crate::plugin_page::TreeRows;
+use crate::plugin_page::{TreeRows, rich_font};
+use crate::view::workspace::panel;
 use crate::view::workspace::sidebar::row::{
     RowIcon, RowMark, TreeRow, label_overflows, tree_label_x, tree_row_pill,
 };
@@ -194,7 +195,13 @@ fn draw_item(
         Some(_) => tree_label_x(rect, place.depth, place.shift),
         None => place.icon_at(app).0,
     };
-    let label_end = label_x + frame.measure(Font::ui(size), &item.text);
+    let label_w = match item.spans.is_empty() {
+        true => frame.measure(Font::ui(size), &item.text),
+        false => (item.runs())
+            .map(|(text, style)| frame.measure(rich_font(size, false, style), text))
+            .sum(),
+    };
+    let label_end = label_x + label_w;
     let overflows = look.flush && label_overflows(rect, label_end);
     let limit = match marked {
         true => end - END_GAP,
@@ -240,7 +247,12 @@ fn draw_item(
         None => p.text,
     };
     let clip = Rect::new(area.x, area.y, (right - area.x).max(0.0), area.h).intersect(area);
-    ui_text(frame, app, label_x, rect, &item.text, color, clip);
+    if item.spans.is_empty() {
+        ui_text(frame, app, label_x, rect, &item.text, color, clip);
+    } else {
+        let under = fill.map_or(paint.base, |fill| panel::over(paint.base, fill));
+        draw_runs(app, frame, item, (label_x, rect), (color, under), clip);
+    }
     let mut content = label_end;
     if !item.detail.is_empty() {
         let x = label_end + DETAIL_GAP;
@@ -267,4 +279,31 @@ fn draw_item(
     }
     let width = content - place.shift - rect.x + rect.right() - limit;
     (content > limit || place.shift < 0.0, width)
+}
+
+/// 从 `x` 起在行 `rect` 中依次绘制 `item` 名称的各段。没有指定字色的段用 `color`，`under` 是行的
+/// 底色。
+fn draw_runs(
+    app: &App,
+    frame: &mut Frame<'_>,
+    item: &TreeItem,
+    (mut x, rect): (f32, Rect),
+    (color, under): (Color, Color),
+    clip: Rect,
+) {
+    let size = app.fonts.ui;
+    let baseline = ui_baseline(app, rect, size);
+    for (text, style) in item.runs() {
+        let font = rich_font(size, false, style);
+        let band = Rect::new(x, rect.y, frame.measure(font, text), rect.h);
+        let behind = style.bg.map_or(under, |bg| bg.color(&app.palette));
+        if style.bg.is_some() {
+            frame.rect(band.intersect(clip), behind);
+        }
+        let fg = rich::span_color(app, style, color, behind);
+        frame.text(font, (x, baseline), text, fg, clip);
+        let rules = (style.underline, style.strike);
+        rich::draw_rules(frame, band, (baseline, size), rules, fg, clip);
+        x += band.w;
+    }
 }

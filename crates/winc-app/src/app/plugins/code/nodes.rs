@@ -712,30 +712,13 @@ fn kind(item: &Json, id: Option<&str>, reader: &mut Reader) -> Option<NodeKind> 
 fn text_kind(item: &Json) -> Option<NodeKind> {
     let (mono, muted, tone) = (flag(item, "mono"), flag(item, "muted"), tone(item));
     let mut rich = RichText {
-        text: String::new(),
-        controls: Vec::new(),
-        spans: Vec::new(),
         mono,
         muted,
         tone,
+        ..RichText::default()
     };
     if let Some(spans) = item.get("spans") {
-        let mut left = MAX_RICH;
-        for span in spans.as_array()?.iter().take(MAX_SPANS) {
-            let (text, style) = match span {
-                Json::String(text) => (text.as_str(), SpanStyle::default()),
-                span => match span.get("text").and_then(Json::as_str) {
-                    Some(text) => (text, span_style(span)),
-                    None => continue,
-                },
-            };
-            let piece = plain(text, left, true);
-            left -= piece.chars().count();
-            push_span(&mut rich, text, &piece, style);
-            if left == 0 {
-                break;
-            }
-        }
+        push_spans(&mut rich, spans.as_array()?, MAX_RICH, true);
         return Some(NodeKind::Rich(rich));
     }
     let text = item.get("text")?.as_str()?;
@@ -754,6 +737,29 @@ fn text_kind(item: &Json) -> Option<NodeKind> {
         SpanStyle::default(),
     );
     Some(NodeKind::Rich(rich))
+}
+
+/// 把文字段 `list` 依次接到 `rich` 的末尾，最多 [`MAX_SPANS`] 段、共 `max` 个字符，返回是否全部
+/// 接上。`lines` 为假时换行换成空格。
+fn push_spans(rich: &mut RichText, list: &[Json], max: usize, lines: bool) -> bool {
+    let mut left = max;
+    for span in list.iter().take(MAX_SPANS) {
+        let (text, style) = match span {
+            Json::String(text) => (text.as_str(), SpanStyle::default()),
+            span => match span.get("text").and_then(Json::as_str) {
+                Some(text) => (text, span_style(span)),
+                None => continue,
+            },
+        };
+        if text.chars().nth(left).is_some() {
+            push_span(rich, text, &plain(text, left, lines), style);
+            return false;
+        }
+        let piece = plain(text, left, lines);
+        left -= piece.chars().count();
+        push_span(rich, text, &piece, style);
+    }
+    list.len() <= MAX_SPANS
 }
 
 /// 在 `rich` 的末尾接上样式为 `style` 的文字 `piece`，与前一段样式相同时并入前一段。
