@@ -27,27 +27,20 @@ pub(super) fn root<'a>(
     Err(host::denied())
 }
 
-/// 当前工作区的所有显式根目录（主目录与附加目录）及其已缓存的真实路径。
+/// 工作区文件权限覆盖的根目录（主目录与用户添加的附加目录）及其已缓存的真实路径。
 #[derive(Clone, Copy, Default)]
 pub(in crate::app::plugins) struct WorkspaceRoots<'a> {
     root: Option<&'a Path>,
-    extra: &'a [PathBuf],
-    links: Option<&'a winc_editor::FolderLinks>,
+    workspace: Option<&'a winc_editor::Workspace>,
     single_real: Option<&'a Path>,
 }
 
 impl<'a> WorkspaceRoots<'a> {
     /// 从编辑器当前工作区构建多根视图，不分配内存。
     pub(in crate::app::plugins) fn from_editor(editor: &'a winc_editor::Editor) -> Self {
-        let root = editor.root();
-        let (extra, links) = match editor.workspace.as_ref() {
-            Some(ws) => (ws.extra_folders(), Some(ws.links())),
-            None => (&[][..], None),
-        };
         Self {
-            root,
-            extra,
-            links,
+            root: editor.root(),
+            workspace: editor.workspace.as_ref(),
             single_real: None,
         }
     }
@@ -62,8 +55,7 @@ impl<'a> WorkspaceRoots<'a> {
     pub(super) fn single(root: Option<&'a Path>, real: Option<&'a Path>) -> Self {
         Self {
             root,
-            extra: &[],
-            links: None,
+            workspace: None,
             single_real: real,
         }
     }
@@ -75,8 +67,8 @@ impl<'a> WorkspaceRoots<'a> {
 
     /// 返回按 `given` 打开的根目录已缓存的真实路径。
     fn real_of(self, given: &Path) -> Option<&'a Path> {
-        if let Some(links) = self.links {
-            links.real_of(given)
+        if let Some(workspace) = self.workspace {
+            workspace.links().real_of(given)
         } else if self.root == Some(given) {
             self.single_real
         } else {
@@ -84,11 +76,13 @@ impl<'a> WorkspaceRoots<'a> {
         }
     }
 
-    /// 依次返回主目录与各个附加目录及其已缓存的真实路径。
+    /// 依次返回主目录与用户添加的各个附加目录及其已缓存的真实路径。
     pub(super) fn iter(self) -> impl Iterator<Item = (&'a Path, Option<&'a Path>)> + 'a {
-        self.root
-            .into_iter()
-            .chain(self.extra.iter().map(PathBuf::as_path))
+        let extra = self.workspace.into_iter().flat_map(|ws| {
+            (ws.extra_folders().iter().map(PathBuf::as_path)).filter(|dir| ws.is_chosen(dir))
+        });
+        (self.root.into_iter())
+            .chain(extra)
             .map(move |dir| (dir, self.real_of(dir)))
     }
 
@@ -673,94 +667,32 @@ mod tests {
     }
 
     #[test]
-    fn extra_folders_extend_and_revoke_workspace_file_scope() {
+    fn only_folders_added_by_the_user_extend_workspace_files() {
         let dir = tempfile::tempdir().unwrap();
         let base = winc_config::files::canonicalize(dir.path()).unwrap();
-        let repo_a = base.join("repo-a");
-        let repo_b = base.join("repo-b");
-        let outside = base.join("outside");
-        std::fs::create_dir_all(&repo_a).unwrap();
-        std::fs::create_dir_all(&repo_b).unwrap();
-        std::fs::create_dir_all(&outside).unwrap();
-        let file_a = repo_a.join("main.go");
-        let file_b = repo_b.join("lib.go");
-        let file_out = outside.join("secret.go");
-        std::fs::write(&file_a, "package a\n").unwrap();
-        std::fs::write(&file_b, "package b\n").unwrap();
-        std::fs::write(&file_out, "package out\n").unwrap();
-
+        let [repo, added, listed] = ["repo", "added", "listed"].map(|name| base.join(name));
+        for folder in [&repo, &added, &listed] {
+            std::fs::create_dir_all(folder).unwrap();
+        }
         let mut app = App::for_test(Editor::default(), Config::default());
         app.plugins = Some(Box::default());
         app.code_fake_grants("acme.ghost", &[Permission::WorkspaceFiles]);
-        app.editor.workspace = Some(winc_editor::Workspace::open_later(&repo_a).unwrap());
-        app.add_folder(&repo_b);
+        app.editor.workspace = Some(winc_editor::Workspace::open_later(&repo).unwrap());
+        (app.editor.workspace.as_mut().unwrap().add_folder(&listed)).unwrap();
+        app.add_folder(&added);
+        let scope = |app: &App, dir: &Path| app.code_file_root_for("acme.ghost", &dir.join("a"));
+        assert_eq!(scope(&app, &added).unwrap(), Some(added.clone()));
+        assert!(scope(&app, &listed).is_err());
 
-        let grants = [Permission::WorkspaceFiles];
-        let roots = app.workspace_roots();
-        assert_eq!(
-            path_visible(&grants, roots, Some(&file_a)),
-            Some(file_a.as_path())
-        );
-        assert_eq!(
-            path_visible(&grants, roots, Some(&file_b)),
-            Some(file_b.as_path())
-        );
-        assert_eq!(path_visible(&grants, roots, Some(&file_out)), None);
-        assert_eq!(
-            app.code_file_root_for("acme.ghost", &file_a).unwrap(),
-            Some(repo_a.clone())
-        );
-        assert_eq!(
-            app.code_file_root_for("acme.ghost", &file_b).unwrap(),
-            Some(repo_b.clone())
-        );
-        assert!(app.code_file_root_for("acme.ghost", &file_out).is_err());
-        assert_eq!(app.code_workspace_dir(&repo_b).unwrap(), repo_b);
-        assert!(app.code_workspace_dir(&outside).is_err());
+        // 会话记住来源，重新打开后项目文件带来的目录仍不放行。
+        let session = app.current_session().cloned();
+        app.editor.workspace = Some(winc_editor::Workspace::open_later(&repo).unwrap());
+        app.restore_group(session.as_ref());
+        assert_eq!(app.extra_folders(), [listed.clone(), added.clone()]);
+        assert!(scope(&app, &added).is_ok());
+        assert!(scope(&app, &listed).is_err());
 
-        app.remove_folder(&repo_b);
-        let roots = app.workspace_roots();
-        assert_eq!(
-            path_visible(&grants, roots, Some(&file_a)),
-            Some(file_a.as_path())
-        );
-        assert_eq!(path_visible(&grants, roots, Some(&file_b)), None);
-        assert!(app.code_file_root_for("acme.ghost", &file_b).is_err());
-        assert!(app.code_workspace_dir(&repo_b).is_err());
-
-        // SSH 远端工作区同样按显式添加的目录放行，移除后退出授权范围。
-        let target = winc_backend::Target::new("scope-extra-ssh").unwrap();
-        let remote_a = winc_backend::virtual_path(&target, b"/srv/repo-a");
-        let remote_b = winc_backend::virtual_path(&target, b"/srv/repo-b");
-        let remote_file_b = winc_backend::virtual_path(&target, b"/srv/repo-b/app.go");
-        let remote_out = winc_backend::virtual_path(&target, b"/srv/other/secret.go");
-        let remote_extra = [remote_b.clone()];
-        let remote_roots = WorkspaceRoots {
-            root: Some(&remote_a),
-            extra: &remote_extra,
-            links: None,
-            single_real: None,
-        };
-        assert_eq!(
-            path_visible(&grants, remote_roots, Some(&remote_file_b)),
-            Some(remote_file_b.as_path())
-        );
-        assert_eq!(path_visible(&grants, remote_roots, Some(&remote_out)), None);
-        assert_eq!(
-            match_workspace_root(&remote_file_b, remote_roots),
-            Some(remote_b.clone())
-        );
-        assert!(remote_roots.contains_root(&remote_b));
-
-        let remote_roots_after = WorkspaceRoots::single(Some(&remote_a), None);
-        assert_eq!(
-            path_visible(&grants, remote_roots_after, Some(&remote_file_b)),
-            None
-        );
-        assert_eq!(
-            match_workspace_root(&remote_file_b, remote_roots_after),
-            None
-        );
-        assert!(!remote_roots_after.contains_root(&remote_b));
+        app.remove_folder(&added);
+        assert!(scope(&app, &added).is_err());
     }
 }
