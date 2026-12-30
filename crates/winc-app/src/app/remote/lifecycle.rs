@@ -143,6 +143,11 @@ impl App {
         abort
     }
 
+    #[cfg(all(test, unix))]
+    pub(in crate::app) fn set_connecting_folder_for_test(&mut self, folder: String) {
+        self.remote.connecting_folder = folder;
+    }
+
     /// 取消正在进行的连接（提示上的「取消」）：结束 `ssh`，后台的连接随即以失败返回；服务
     /// 进程已经启动、正在取得目录的路径时同样有效。
     pub(in crate::app) fn cancel_remote(&mut self) {
