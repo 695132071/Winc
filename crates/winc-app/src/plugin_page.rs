@@ -13,7 +13,7 @@ mod bars;
 mod center;
 mod scroll;
 pub(crate) use bars::{PageBars, PageScroll};
-pub(crate) mod code;
+mod code;
 mod controls;
 mod flow;
 mod grow;
@@ -194,8 +194,6 @@ pub(crate) enum RowKind {
     Container {
         /// 滚动到末尾时是否跟随新增内容。
         end: bool,
-        /// 滚轮在容器内滚动到顶或底后是否不再传递给外层。
-        contain: bool,
         /// 是否占满剩余高度，高度由 `grow` 模块在整页排好后确定。
         grow: bool,
         /// 占满剩余高度的容器内容不足时纵向居中：已经加到子行纵坐标上的位移。

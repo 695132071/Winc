@@ -527,7 +527,6 @@ fn draw_row(
         }
         RowKind::Container {
             end,
-            contain,
             card,
             surface,
             rail,
@@ -691,7 +690,6 @@ fn draw_row(
                     widen(clip),
                     offset,
                     max,
-                    *contain,
                 )
             {
                 frame.within(widen(clip), |frame| {
