@@ -11,8 +11,8 @@ use super::repositories::read_repositories;
 use super::sections::{SessionSection, read_sections, sections_json};
 use super::terminal::read_terminal_groups;
 use super::{
-    Json, SearchSession, Session, Tab, TerminalSession, panes_json, read_panes, repositories_json,
-    terminal_groups_json, window_frame, window_json,
+    Json, SearchSession, Session, Tab, TerminalSession, WindowFrame, panes_json, read_panes,
+    repositories_json, terminal_groups_json,
 };
 
 /// 返回现场 `session` 在状态文件中的写法。
@@ -114,6 +114,10 @@ pub(super) fn session_json(session: &Session) -> Json {
         let folders = session.folders.iter().map(&path);
         items.push(("folders", Json::Array(folders.collect())));
     }
+    if !session.chosen_folders.is_empty() {
+        let folders = session.chosen_folders.iter().map(&path);
+        items.push(("chosenFolders", Json::Array(folders.collect())));
+    }
     if session.readonly_all {
         items.push(("readOnlyAll", Json::Bool(true)));
     }
@@ -163,7 +167,7 @@ pub(super) fn session_json(session: &Session) -> Json {
         items.push(("openEditors", Json::Bool(true)));
     }
     if let Some(frame) = &session.window {
-        items.push(("window", window_json(frame)));
+        items.push(("window", frame.json()));
     }
     if let Some(panes) = &session.panes {
         items.push(("panes", panes_json(panes)));
@@ -371,6 +375,14 @@ pub(super) fn read_session(
     .filter_map(Json::as_str)
     .map(PathBuf::from)
     .collect();
+    let chosen_folders = (s
+        .get("chosenFolders")
+        .and_then(Json::as_array)
+        .into_iter()
+        .flatten())
+    .filter_map(Json::as_str)
+    .map(PathBuf::from)
+    .collect();
     let readonly = (s
         .get("readOnly")
         .and_then(Json::as_array)
@@ -414,6 +426,7 @@ pub(super) fn read_session(
         run_folder: s.get("runFolder").and_then(Json::as_str).map(PathBuf::from),
         python: s.get("python").and_then(Json::as_str).map(PathBuf::from),
         folders,
+        chosen_folders,
         readonly,
         pinned,
         languages: read_chosen(s, "languages"),
@@ -426,7 +439,7 @@ pub(super) fn read_session(
         sections: read_sections(s.get("sections")),
         panel: s.get("pluginPanel").and_then(SessionSection::read),
         open_editors: (s.get("openEditors").and_then(Json::as_bool)).unwrap_or(false),
-        window: (s.get("window").and_then(Json::as_object)).and_then(window_frame),
+        window: s.get("window").and_then(WindowFrame::read),
         panes: s.get("panes").and_then(read_panes),
         repositories: read_repositories(s),
         aux: read_aux(s),

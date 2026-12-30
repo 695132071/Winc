@@ -734,6 +734,7 @@ impl Helper {
             .map(|nonce| integration::Nonces {
                 nonce,
                 browser: None,
+                editor: None,
             })
             .or_else(|| integration::inject_remote(&path, &mut args));
         #[cfg(windows)]
@@ -826,6 +827,9 @@ impl Helper {
             term.set_nonce(nonces.nonce);
             if let Some(browser) = nonces.browser {
                 term.set_browser_nonce(browser);
+            }
+            if let Some(editor) = nonces.editor {
+                term.set_editor_nonce(editor);
             }
         }
         term

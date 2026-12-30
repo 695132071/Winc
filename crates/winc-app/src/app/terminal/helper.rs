@@ -620,7 +620,10 @@ impl App {
         } else {
             Vec::new()
         };
-        if !self.terminal.want.is_empty() && self.config.terminal_shell_integration != Some(false) {
+        if !self.terminal.want.is_empty()
+            && (self.config.terminal_shell_integration != Some(false)
+                || self.config.terminal_git_editor == Some(true))
+        {
             self.prepare_terminal_scripts();
         }
         // 待建标签的目录中有尚未询问过的 Python 环境时先询问，回答之后再建。
@@ -715,7 +718,7 @@ impl App {
                     .copied()
                     .flatten()
                     .map_or(size, |(_, size)| size);
-                let launch = launch(shell, dir.clone(), cfg!(windows), integrated);
+                let launch = launch(shell, dir.clone(), cfg!(windows), integrated, git_editor);
                 let output = outputs_dir.as_deref().map(|outputs_dir| {
                     let saved = outputs.get(i).filter(|name| !name.is_empty());
                     output::start_output(outputs_dir, saved.map(String::as_str))
@@ -1135,6 +1138,7 @@ impl App {
                     col,
                 } => self.terminal_open(id, &path, directory, line, col),
                 Event::OpenStdin(path) => self.terminal_stdin(id, &path),
+                Event::OpenWait { fifo, files } => self.terminal_open_wait(id, &fifo, &files),
                 Event::OpenUrl(url) => self.terminal_open_url(id, &url),
                 // 命令边界由辅助进程切成块再发（`Blocks`）。
                 Event::Command(_) => {}
@@ -1261,7 +1265,8 @@ fn message_tab(message: &FromHelper) -> Option<u16> {
         FromHelper::Detached
         | FromHelper::Hello { .. }
         | FromHelper::Event {
-            event: Event::Open { .. } | Event::OpenStdin(_) | Event::OpenUrl(_),
+            event:
+                Event::Open { .. } | Event::OpenStdin(_) | Event::OpenWait { .. } | Event::OpenUrl(_),
             ..
         } => None,
         FromHelper::Pinned { tab, .. }
