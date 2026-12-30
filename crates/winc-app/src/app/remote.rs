@@ -26,7 +26,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use winc_backend::Target;
-use winc_backend::remote::{self, ConnectError, Connection, Deploy, Stage};
+use winc_backend::remote::{self, ConnectError, Connection, Stage};
 use winc_editor::git::ASKPASS_ENDPOINT;
 use winc_i18n::t;
 
@@ -508,10 +508,7 @@ fn connect(
     on_progress: programs::Progress,
     on_failure: Arc<Mutex<Option<programs::FailedDownload>>>,
 ) -> Result<(), String> {
-    let deploy = Deploy {
-        dir: hosts::server_dir(target).unwrap_or_default(),
-        programs: programs::programs(on_progress, on_failure),
-    };
+    let deploy = hosts::deployment(target, programs::programs(on_progress, on_failure));
     if deploy.programs.is_empty() {
         return Err(t!("workspace-remote-no-server").to_owned());
     }
