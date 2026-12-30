@@ -288,6 +288,7 @@ impl App {
                     return;
                 };
                 match command {
+                    MenuCommand::ToggleTerminalPin(_) => self.toggle_terminal_pin(id),
                     MenuCommand::RenameTerminal => self.open_terminal_rename(index),
                     MenuCommand::SplitTerminal(axis) => {
                         self.activate_terminal_tab(index);

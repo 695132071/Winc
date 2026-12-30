@@ -148,9 +148,10 @@ impl App {
                 let _ = proxy.send_event(UserEvent::Terminal);
             }
         };
-        match Client::start(&path, wake) {
+        match Client::resume(&path, self.terminal.resume_id, wake) {
             Ok(client) => {
                 client.send(&ToHelper::Theme(theme_colors(&self.terminal_palette())));
+                self.terminal.resume_id = 0;
                 self.terminal.client = Some(client);
                 // 与辅助进程握手并行，不阻塞界面。ssh 必须在进程启动前拿到代理套接字。
                 if self.waiting_for_agent() {
@@ -412,6 +413,11 @@ impl App {
     ///
     /// 保留面板大小和检测到的 shell。后者与面板无关，设置中的「默认 Shell」菜单仍需列出。
     pub(crate) fn stop_terminal(&mut self) {
+        if let Some(client) = &self.terminal.client {
+            for tab in self.terminal.all_tabs().flat_map(TermTab::panes) {
+                client.send(&ToHelper::Close { tab: tab.id });
+            }
+        }
         self.code_terminals_lost();
         self.clear_run_problems();
         let documents: Vec<_> = self
@@ -1124,6 +1130,13 @@ impl App {
                 blocks,
                 early,
             } => self.terminal_blocks(id, blocks, early),
+            FromHelper::Detached => {}
+            FromHelper::Pinned { tab: id, session } => {
+                if let Some(tab) = t.by_id(id) {
+                    tab.keep_alive = session;
+                    self.record_session(false);
+                }
+            }
             FromHelper::Process { tab: id, name } => {
                 if let Some(tab) = t.by_id(id) {
                     tab.process = name;
@@ -1138,6 +1151,7 @@ impl App {
                 self.run_tab_exited(id, code, signal);
                 let t = &mut self.terminal;
                 if let Some(tab) = t.by_id(id) {
+                    tab.keep_alive = 0;
                     tab.ended = Some(TabEnd::Exited(code));
                     if std::mem::take(&mut tab.rerun) {
                         again.clone_from(&tab.run);
@@ -1226,12 +1240,14 @@ fn earliest(a: Option<Instant>, b: Option<Instant>) -> Option<Instant> {
 /// 消息需要换到哪个终端所在的栏；打开请求在窗口层处理，不切换终端栏。
 fn message_tab(message: &FromHelper) -> Option<u16> {
     match message {
-        FromHelper::Hello { .. }
+        FromHelper::Detached
+        | FromHelper::Hello { .. }
         | FromHelper::Event {
             event: Event::Open { .. } | Event::OpenStdin(_) | Event::OpenUrl(_),
             ..
         } => None,
-        FromHelper::Frame { tab, .. }
+        FromHelper::Pinned { tab, .. }
+        | FromHelper::Frame { tab, .. }
         | FromHelper::History { tab, .. }
         | FromHelper::Event { tab, .. }
         | FromHelper::Blocks { tab, .. }

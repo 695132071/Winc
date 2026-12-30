@@ -546,36 +546,45 @@ impl App {
             MenuTarget::SectionHeader => vec![MenuEntry::Item(MenuCommand::ToggleOutline, true)],
             // 块把手菜单：作用在被点击把手的那个单元上。
             MenuTarget::MarkdownBlock(element, _) => block_menu(self, *element),
-            MenuTarget::TerminalTab(id, _) => vec![
-                MenuEntry::Item(MenuCommand::RenameTerminal, true),
-                MenuEntry::Item(
-                    MenuCommand::SplitTerminal(None),
-                    self.terminal_splittable(*id),
-                ),
-                MenuEntry::Item(
-                    MenuCommand::SplitTerminal(Some(Axis::Row)),
-                    self.terminal_splittable(*id),
-                ),
-                MenuEntry::Item(
-                    MenuCommand::SplitTerminal(Some(Axis::Column)),
-                    self.terminal_splittable(*id),
-                ),
-                MenuEntry::Item(
-                    move_group_command(self.terminal_group_right()),
-                    self.terminal_movable_to_group(),
-                ),
-                MenuEntry::Item(
-                    MenuCommand::MoveTerminalToDock(!self.terminal_group_right()),
-                    true,
-                ),
-                MenuEntry::Item(MenuCommand::MoveTerminalToEditor, true),
-                MenuEntry::Separator,
-                MenuEntry::Item(MenuCommand::CloseTerminal, true),
-                MenuEntry::Item(
-                    MenuCommand::CloseOtherTerminals,
-                    self.terminal.tabs.len() > 1,
-                ),
-            ],
+            MenuTarget::TerminalTab(id, _) => {
+                let mut items = vec![
+                    MenuEntry::Item(MenuCommand::RenameTerminal, true),
+                    MenuEntry::Item(
+                        MenuCommand::SplitTerminal(None),
+                        self.terminal_splittable(*id),
+                    ),
+                    MenuEntry::Item(
+                        MenuCommand::SplitTerminal(Some(Axis::Row)),
+                        self.terminal_splittable(*id),
+                    ),
+                    MenuEntry::Item(
+                        MenuCommand::SplitTerminal(Some(Axis::Column)),
+                        self.terminal_splittable(*id),
+                    ),
+                    MenuEntry::Item(
+                        move_group_command(self.terminal_group_right()),
+                        self.terminal_movable_to_group(),
+                    ),
+                    MenuEntry::Item(
+                        MenuCommand::MoveTerminalToDock(!self.terminal_group_right()),
+                        true,
+                    ),
+                    MenuEntry::Item(MenuCommand::MoveTerminalToEditor, true),
+                    MenuEntry::Separator,
+                    MenuEntry::Item(MenuCommand::CloseTerminal, true),
+                    MenuEntry::Item(
+                        MenuCommand::CloseOtherTerminals,
+                        self.terminal.tabs.len() > 1,
+                    ),
+                ];
+                if let Some(state) = self.terminal_pin_state(*id) {
+                    items.insert(
+                        1,
+                        MenuEntry::Item(MenuCommand::ToggleTerminalPin(state), true),
+                    );
+                }
+                items
+            }
             MenuTarget::Terminal(_, block, link) => {
                 let Some(tab) = self.terminal.tab() else {
                     return;

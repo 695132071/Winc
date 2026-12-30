@@ -463,6 +463,11 @@ fn take(buffer: &Buffer, buf: &mut [u8]) -> io::Result<usize> {
 ///
 /// 缓冲区里攒到 [`PENDING_MAX`] 时等事件循环取走再读，写的一端随管道写满而停下；缓冲区被
 /// 放弃后读到的直接丢弃。读到结尾或出错时标记结束，唤醒事件循环后线程退出。
+pub(super) fn reconnect(reader: File) {
+    *stdin().lock() = Pending::default();
+    read_in_background(reader, stdin().clone());
+}
+
 fn read_in_background(mut source: impl Read + Send + 'static, buffer: Arc<Buffer>) {
     std::thread::spawn(move || {
         // 一次读 64 KiB：块大时取锁的次数少，块过大时读线程占用的内存多。

@@ -1,4 +1,4 @@
-//! 终端现场：保存工作目录、标签位置、面板状态和最近输出的文件名，恢复时重新启动 shell。
+//! 终端现场：保存工作目录、标签位置、面板状态和最近输出的文件名，恢复时接回保留的 shell 或启动新进程。
 
 use super::*;
 use winc_config::{Session, TerminalEditor};
@@ -14,6 +14,34 @@ struct SavedShell {
 }
 
 impl App {
+    pub(in crate::app) fn terminal_pin_state(&self, id: u16) -> Option<bool> {
+        if !cfg!(windows)
+            || winc_backend::locate(self.editor.root()?).is_some()
+            || self.terminal.crashed
+        {
+            return None;
+        }
+        let tab = self.terminal.all_tabs().find(|t| t.id == id)?;
+        (tab.split.is_none()
+            && tab.ended.is_none()
+            && tab.output.is_some()
+            && tab.run.is_none()
+            && tab.local_wsl.is_none()
+            && tab.remote_target.is_none())
+        .then_some(tab.keep_alive != 0)
+    }
+
+    pub(in crate::app) fn toggle_terminal_pin(&self, id: u16) {
+        if let Some(pinned) = self.terminal_pin_state(id)
+            && let Some(client) = &self.terminal.client
+        {
+            client.send(&ToHelper::Pin {
+                tab: id,
+                keep: !pinned,
+            });
+        }
+    }
+
     /// `slots` 只包括会保存的文件和备份；终端位置不计算临时输出和无备份的新文件。
     pub(in crate::app) fn terminal_session_with_tabs(
         &self,
@@ -98,6 +126,15 @@ impl App {
         let all: Vec<_> = columns.into_iter().flatten().collect();
         let saving = self.terminal_outputs_dir().is_some();
         (!all.is_empty()).then(|| TerminalSession {
+            keep_alive: if saving {
+                t.all_tabs()
+                    .flat_map(TermTab::panes)
+                    .map(|t| t.keep_alive)
+                    .find(|id| *id != 0)
+                    .unwrap_or(t.resume_id)
+            } else {
+                0
+            },
             active: t.want_active.unwrap_or(active),
             tabs: all.iter().map(|s| s.cwd.clone()).collect(),
             names: all.iter().map(|s| s.name.clone()).collect(),
@@ -132,7 +169,7 @@ impl App {
             && self.terminal.want.is_empty()
     }
 
-    /// 打开目录时按现场重开上次的终端标签，各在原来的目录里，先写回上次的输出（程序不恢复）。
+    /// 打开目录时按现场重开上次的终端标签，各在原来的目录里，优先接回保留的程序，普通标签只写回上次的输出。
     ///
     /// 已有 shell 时不动；面板保存时等打开面板再建，编辑器中的 shell 立即恢复。
     pub(in crate::app) fn restore_terminal(&mut self, session: &TerminalSession) {
@@ -208,6 +245,7 @@ impl App {
             .collect();
         t.want = dirs.iter().map(|p| os_bytes(p.as_os_str())).collect();
         t.want_names.clone_from(&session.names);
+        t.resume_id = session.keep_alive;
         t.want_outputs.clone_from(&session.outputs);
         // 远端目录的 shell 是那台主机上的路径，无法在本机检查；建标签时按那台主机上检测到的
         // shell 确认。

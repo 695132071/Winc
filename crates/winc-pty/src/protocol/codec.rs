@@ -25,6 +25,9 @@ pub(super) mod kind {
     pub const STOP: u8 = 9;
     /// 保存或删掉最近的输出。
     pub const RECORD: u8 = 10;
+    pub const PIN: u8 = 14;
+    pub const PINNED: u8 = 90;
+    pub const DETACHED: u8 = 91;
     /// 取一段输出。
     pub const OUTPUT: u8 = 11;
     /// 新建程序在远端运行的终端。
@@ -138,6 +141,11 @@ impl Message for ToHelper {
             ToHelper::Clear { tab } => {
                 w.u8(kind::CLEAR);
                 w.u16(*tab);
+            }
+            ToHelper::Pin { tab, keep } => {
+                w.u8(kind::PIN);
+                w.u16(*tab);
+                w.bool(*keep);
             }
             ToHelper::Record { tab, save } => {
                 w.u8(kind::RECORD);
@@ -255,6 +263,10 @@ impl Message for ToHelper {
                 end: r.u64()?,
             },
             kind::CLEAR => ToHelper::Clear { tab: r.u16()? },
+            kind::PIN => ToHelper::Pin {
+                tab: r.u16()?,
+                keep: r.bool()?,
+            },
             kind::RECORD => ToHelper::Record {
                 tab: r.u16()?,
                 save: r.bool()?,
@@ -310,6 +322,12 @@ impl Message for FromHelper {
         let mut w = Writer::begin(out);
 
         match self {
+            FromHelper::Pinned { tab, session } => {
+                w.u8(kind::PINNED);
+                w.u16(*tab);
+                w.u64(*session);
+            }
+            FromHelper::Detached => w.u8(kind::DETACHED),
             FromHelper::Hello {
                 magic,
                 version,
@@ -437,6 +455,11 @@ impl Message for FromHelper {
         let mut r = Reader::new(data);
 
         let message = match r.u8()? {
+            kind::PINNED => FromHelper::Pinned {
+                tab: r.u16()?,
+                session: r.u64()?,
+            },
+            kind::DETACHED => FromHelper::Detached,
             kind::HELLO => FromHelper::Hello {
                 magic: *r.take(8)?.first_chunk().ok_or(DecodeError("魔数不完整"))?,
                 version: r.u32()?,

@@ -10,6 +10,8 @@
 mod host;
 pub mod msys;
 pub mod protocol;
+#[cfg(windows)]
+pub mod reconnect;
 pub mod scripts;
 pub mod term;
 

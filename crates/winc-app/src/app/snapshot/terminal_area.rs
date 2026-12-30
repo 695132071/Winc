@@ -26,6 +26,26 @@ fn terminal_app(name: &str) -> (App, PathBuf, DocumentId) {
     (app, dir, file)
 }
 
+#[cfg(windows)]
+#[test]
+fn retained_terminal_tracks_helper_confirmation() {
+    use winc_pty::protocol::FromHelper;
+    let (mut app, dir, _) = terminal_app("terminal-retain");
+    app.store.state_path = Some(dir.join("state.json"));
+    let tab = app.terminal.tabs.last_mut().unwrap();
+    tab.output = Some("saved-1".into());
+    let id = tab.id;
+    assert_eq!(app.terminal_pin_state(id), Some(false));
+    for session in [u64::MAX, 0] {
+        app.terminal_message(FromHelper::Pinned { tab: id, session });
+        assert_eq!(app.terminal_pin_state(id), Some(session != 0));
+        assert_eq!(
+            app.terminal_session_with_tabs(&[]).unwrap().keep_alive,
+            session
+        );
+    }
+}
+
 #[test]
 fn terminal_editor_alt_drag_moves_a_single_live_session_instead_of_duplicating_it() {
     let (mut app, dir, file) = terminal_app("terminal-editor-alt");

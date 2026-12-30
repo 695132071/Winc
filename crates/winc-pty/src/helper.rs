@@ -7,6 +7,8 @@
 //! 直接跳过。
 
 mod integration;
+#[cfg(windows)]
+mod persistence;
 #[cfg(unix)]
 mod pty;
 #[cfg(windows)]
@@ -82,6 +84,10 @@ const PROCESS_INTERVAL: Duration = Duration::from_millis(300);
 const PROCESS_GRACE: Duration = Duration::from_secs(2);
 
 struct Tab {
+    #[cfg(windows)]
+    pinned: bool,
+    #[cfg(windows)]
+    parked: bool,
     /// 终端仿真状态：屏幕、回滚缓冲、命令块和待发事件。
     term: Terminal,
     /// shell 退出并回收以后为 `None`。
@@ -126,6 +132,10 @@ struct Tab {
 impl Tab {
     fn new(term: Terminal, pty: Option<Pty>, banner: bool, record: Option<PathBuf>) -> Tab {
         Tab {
+            #[cfg(windows)]
+            pinned: false,
+            #[cfg(windows)]
+            parked: false,
             term,
             pty,
             input: PendingInput::default(),
@@ -195,6 +205,8 @@ struct Closing {
 }
 
 struct Helper {
+    #[cfg(windows)]
+    session: persistence::Session,
     /// 各终端标签，键是主程序分配的标签号（从 0 起）。
     tabs: BTreeMap<u16, Tab>,
     /// 已经关掉、等进程组退出的终端。
@@ -223,6 +235,8 @@ pub fn run() -> io::Result<()> {
     #[cfg(unix)]
     pty::close_inherited_on_exec();
     let mut helper = Helper {
+        #[cfg(windows)]
+        session: Default::default(),
         tabs: BTreeMap::new(),
         closing: Vec::new(),
         decoder: Decoder::default(),
@@ -302,6 +316,17 @@ impl Helper {
     }
 
     fn flush(&mut self) -> io::Result<()> {
+        #[cfg(windows)]
+        if self.session.waiting.is_some() {
+            self.out.clear();
+            return Ok(());
+        }
+        #[cfg(windows)]
+        if let Some(pipe) = &mut self.session.writer {
+            let result = pipe.write_all(&self.out);
+            self.out.clear();
+            return result;
+        }
         if !self.out.is_empty() {
             let mut stdout = io::stdout().lock();
             stdout.write_all(&self.out)?;
@@ -319,7 +344,9 @@ impl Helper {
     fn turn(&mut self) -> io::Result<bool> {
         let timeout = self.timeout();
         pty::wait((timeout >= 0).then(|| Duration::from_millis(timeout as u64)));
-        if pty::stdin_pending() && !self.read_messages()? {
+        if self.session.waiting.is_some() {
+            self.accept_session()?;
+        } else if pty::stdin_pending() && !self.read_messages()? && !self.detach()? {
             return Ok(false);
         }
         let mut ended = Vec::new();
@@ -341,14 +368,20 @@ impl Helper {
         self.settle_closing();
         self.kill_overdue();
         self.send_frames();
-        self.flush()?;
+        self.retire_parked();
+        // 写端先断开时等待读端 EOF，避免旧连接与新连接共用输入缓冲区。
+        if self.flush().is_err() && !self.tabs.values().any(|t| t.pinned) {
+            return Ok(false);
+        }
         // 唤醒只在后台线程读到新的字节时发生：这一轮没有取完的（消息一次读一块，输出有每轮
         // 的上限）留到下一轮，不等下一次唤醒。
         let unread = |tab: &Tab| {
             let waiting = !tab.eof && tab.pty.as_ref().is_some_and(pty::Pty::has_output);
             waiting || !tab.unfed.is_empty()
         };
-        if pty::stdin_pending() || self.tabs.values().any(unread) {
+        if (self.session.waiting.is_none() && pty::stdin_pending())
+            || self.tabs.values().any(unread)
+        {
             pty::wake();
         }
 
@@ -485,6 +518,12 @@ impl Helper {
 
     fn handle(&mut self, message: ToHelper) {
         match message {
+            ToHelper::Pin { tab, keep } => {
+                #[cfg(windows)]
+                self.pin(tab, keep);
+                #[cfg(not(windows))]
+                let _ = (tab, keep);
+            }
             ToHelper::Spawn {
                 tab,
                 program,
@@ -636,6 +675,10 @@ impl Helper {
         replay: &[u8],
         record: Option<PathBuf>,
     ) {
+        #[cfg(windows)]
+        if self.resume_tab(id, record.as_ref(), size) {
+            return;
+        }
         if self.refuse_duplicate(id) {
             return;
         }
@@ -908,6 +951,20 @@ impl Helper {
         for (&id, tab) in &mut self.tabs {
             if tab.exit.is_some() && !tab.unfed.is_empty() {
                 read_output(tab, &mut self.buf, READ_BUDGET);
+            }
+            #[cfg(windows)]
+            if tab.parked {
+                // 无前端时只维持模拟器和程序之间的应答，不积压界面事件。
+                drop(tab.term.take_events());
+                let responses = tab.term.take_responses();
+                if !responses.is_empty()
+                    && tab.running()
+                    && tab.input.len() + responses.len() <= MAX_PENDING_INPUT
+                {
+                    tab.input.extend(&responses);
+                    write_input(tab);
+                }
+                continue;
             }
             tab.collect_events(id, &mut messages);
             // 命令块不等额度，变了就发：后台标签没有额度，它的命令结束时也要知道。重排、清回滚以后

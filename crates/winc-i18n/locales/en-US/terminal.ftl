@@ -165,3 +165,6 @@ terminal-split-group = { $count ->
    *[other] { $count } terminals
 }
 terminal-git-editor-new-only = Open terminals keep their previous git editor
+
+terminal-keep-running = Keep Running When Workspace Closes
+terminal-stop-keeping = Stop Keeping Terminal Alive

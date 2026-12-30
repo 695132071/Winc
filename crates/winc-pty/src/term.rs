@@ -449,6 +449,13 @@ impl Terminal {
         self.emu.rows
     }
 
+    /// 新连接没有上一帧，整屏和命令块都要重发。
+    pub fn invalidate_view(&mut self) {
+        self.emu.damage.all();
+        self.emu.damage.reset = true;
+        self.emu.blocks.invalidate();
+    }
+
     /// 上一帧以来的变化；什么都没变时返回 `None`。
     pub fn take_frame(&mut self) -> Option<Frame> {
         self.emu.take_frame()

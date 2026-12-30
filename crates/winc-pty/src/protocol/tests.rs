@@ -74,6 +74,11 @@ fn to_helper() -> Vec<ToHelper> {
             rest: 7,
         },
         ToHelper::Resize { tab: 1, size },
+        ToHelper::Pin { tab: 1, keep: true },
+        ToHelper::Pin {
+            tab: 2,
+            keep: false,
+        },
         ToHelper::Credit { tab: 65535 },
         ToHelper::History {
             tab: 2,
@@ -126,6 +131,11 @@ fn from_helper() -> Vec<FromHelper> {
     };
     let remote = |request| FromHelper::Remote { tab: 9, request };
     vec![
+        FromHelper::Detached,
+        FromHelper::Pinned {
+            tab: 3,
+            session: u64::MAX,
+        },
         FromHelper::Hello {
             magic: MAGIC,
             version: VERSION,

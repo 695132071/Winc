@@ -418,6 +418,8 @@ impl SearchSession {
 /// 恢复标签、目录和最近的输出，里面的程序不恢复。
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct TerminalSession {
+    /// 可接回的本地辅助进程，零表示普通会话。
+    pub keep_alive: u64,
     /// 各标签的工作目录；空路径表示打开的目录。
     pub tabs: Vec<PathBuf>,
     /// 各标签上用户起的名字，和 `tabs` 一一对应；空的是没起，比 `tabs` 短时后面的都没起。

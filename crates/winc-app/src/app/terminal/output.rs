@@ -42,6 +42,15 @@ impl App {
         let t = &mut self.terminal;
         let client = t.client.as_ref();
         let mut forget = |tab: &mut TermTab| {
+            if tab.keep_alive != 0
+                && let Some(client) = client
+            {
+                client.send(&ToHelper::Pin {
+                    tab: tab.id,
+                    keep: false,
+                });
+                tab.keep_alive = 0;
+            }
             if tab.output.take().is_some()
                 && let Some(client) = client
             {
