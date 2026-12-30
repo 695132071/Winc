@@ -46,7 +46,7 @@ fn hex(color: Color) -> Json {
 }
 
 impl App {
-    /// 当前的配色，以及编辑器字体的名称、字重、字号和行高。没有设置字体时名称为空值。
+    /// 当前的配色，编辑器字体的名称、字重、字号和行高，以及界面字号。没有设置字体时名称为空值。
     pub(super) fn code_appearance(&self) -> Json {
         let family = self.config.editor_font.as_deref().map(str::trim);
         let family = family.filter(|name| !name.is_empty());
@@ -65,6 +65,10 @@ impl App {
             ("dark", Json::Bool(self.palette.dark)),
             ("colors", Json::object(colors)),
             ("font", font),
+            (
+                "uiFont",
+                Json::object([("size", Json::Number(self.fonts.ui.into()))]),
+            ),
         ])
     }
 

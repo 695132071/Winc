@@ -493,7 +493,7 @@ pub(in crate::app::plugins::code) fn capabilities() -> Json {
                 ),
                 (
                     "winc/appearanceChanged",
-                    "dark colors font.family font.weight font.size font.lineHeight",
+                    "dark colors font.family font.weight font.size font.lineHeight uiFont.size",
                 ),
                 ("winc/pageResized", "page tab width height"),
                 (
