@@ -40,6 +40,11 @@ fn to_helper() -> Vec<ToHelper> {
     };
     let remote = |event| ToHelper::Remote { tab: 9, event };
     vec![
+        ToHelper::Attach {
+            tab: 11,
+            record: b"run-1".to_vec(),
+            size,
+        },
         ToHelper::Spawn {
             tab: 7,
             program: Some(b"/bin/zsh".to_vec()),
@@ -74,10 +79,15 @@ fn to_helper() -> Vec<ToHelper> {
             rest: 7,
         },
         ToHelper::Resize { tab: 1, size },
-        ToHelper::Pin { tab: 1, keep: true },
+        ToHelper::Pin {
+            tab: 1,
+            keep: true,
+            task: Some(b"debug-123".to_vec()),
+        },
         ToHelper::Pin {
             tab: 2,
             keep: false,
+            task: None,
         },
         ToHelper::Credit { tab: 65535 },
         ToHelper::History {

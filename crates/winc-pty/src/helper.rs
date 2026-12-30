@@ -7,7 +7,6 @@
 //! 直接跳过。
 
 mod integration;
-#[cfg(windows)]
 mod persistence;
 #[cfg(unix)]
 mod pty;
@@ -84,9 +83,7 @@ const PROCESS_INTERVAL: Duration = Duration::from_millis(300);
 const PROCESS_GRACE: Duration = Duration::from_secs(2);
 
 struct Tab {
-    #[cfg(windows)]
     pinned: bool,
-    #[cfg(windows)]
     parked: bool,
     /// 终端仿真状态：屏幕、回滚缓冲、命令块和待发事件。
     term: Terminal,
@@ -132,9 +129,7 @@ struct Tab {
 impl Tab {
     fn new(term: Terminal, pty: Option<Pty>, banner: bool, record: Option<PathBuf>) -> Tab {
         Tab {
-            #[cfg(windows)]
             pinned: false,
-            #[cfg(windows)]
             parked: false,
             term,
             pty,
@@ -205,7 +200,6 @@ struct Closing {
 }
 
 struct Helper {
-    #[cfg(windows)]
     session: persistence::Session,
     /// 各终端标签，键是主程序分配的标签号（从 0 起）。
     tabs: BTreeMap<u16, Tab>,
@@ -235,7 +229,6 @@ pub fn run() -> io::Result<()> {
     #[cfg(unix)]
     pty::close_inherited_on_exec();
     let mut helper = Helper {
-        #[cfg(windows)]
         session: Default::default(),
         tabs: BTreeMap::new(),
         closing: Vec::new(),
@@ -312,20 +305,13 @@ impl Helper {
     }
 
     fn send(&mut self, message: &FromHelper) {
-        message.encode(&mut self.out);
+        self.session.send(message, &mut self.out);
     }
 
     fn flush(&mut self) -> io::Result<()> {
-        #[cfg(windows)]
-        if self.session.waiting.is_some() {
+        if self.session.detached {
             self.out.clear();
             return Ok(());
-        }
-        #[cfg(windows)]
-        if let Some(pipe) = &mut self.session.writer {
-            let result = pipe.write_all(&self.out);
-            self.out.clear();
-            return result;
         }
         if !self.out.is_empty() {
             let mut stdout = io::stdout().lock();
@@ -344,9 +330,12 @@ impl Helper {
     fn turn(&mut self) -> io::Result<bool> {
         let timeout = self.timeout();
         pty::wait((timeout >= 0).then(|| Duration::from_millis(timeout as u64)));
-        if self.session.waiting.is_some() {
-            self.accept_session()?;
-        } else if pty::stdin_pending() && !self.read_messages()? && !self.detach()? {
+        self.notices();
+        if !self.session.detached
+            && pty::stdin_pending()
+            && !self.read_messages()?
+            && !self.detach()
+        {
             return Ok(false);
         }
         let mut ended = Vec::new();
@@ -379,9 +368,7 @@ impl Helper {
             let waiting = !tab.eof && tab.pty.as_ref().is_some_and(pty::Pty::has_output);
             waiting || !tab.unfed.is_empty()
         };
-        if (self.session.waiting.is_none() && pty::stdin_pending())
-            || self.tabs.values().any(unread)
-        {
+        if (!self.session.detached && pty::stdin_pending()) || self.tabs.values().any(unread) {
             pty::wake();
         }
 
@@ -394,7 +381,7 @@ impl Helper {
     #[cfg(unix)]
     fn turn(&mut self) -> io::Result<bool> {
         let mut fds = vec![
-            pollfd(0, libc::POLLIN),
+            pollfd(if self.session.detached { -1 } else { 0 }, libc::POLLIN),
             pollfd(self.children.as_raw_fd(), libc::POLLIN),
         ];
         let mut ids = Vec::new();
@@ -418,9 +405,20 @@ impl Helper {
                 fds.push(pollfd(closing.pty.fd(), libc::POLLIN));
             }
         }
+        if self.session.signal() >= 0 {
+            fds.push(pollfd(self.session.signal(), libc::POLLIN));
+        }
+        let listener = self.session.listener_fd();
+        if listener >= 0 {
+            fds.push(pollfd(listener, libc::POLLIN));
+        }
         pty::poll(&mut fds, self.timeout())?;
+        if listener >= 0 && fds.last().is_some_and(|fd| fd.revents != 0) {
+            self.session.accept_ready();
+        }
+        self.notices();
 
-        if fds[0].revents != 0 && !self.read_messages()? {
+        if fds[0].revents != 0 && !self.read_messages()? && !self.detach() {
             return Ok(false);
         }
         // 子进程退出时 SIGCHLD 写入自管道：只在这时回收，不在每一轮对每个进程调用 `waitpid`。
@@ -452,7 +450,10 @@ impl Helper {
         self.settle_closing();
         self.kill_overdue();
         self.send_frames();
-        self.flush()?;
+        self.retire_parked();
+        if self.flush().is_err() && !self.detach() {
+            return Ok(false);
+        }
 
         Ok(!(self.spawned && self.tabs.is_empty() && self.closing.is_empty()))
     }
@@ -506,7 +507,7 @@ impl Helper {
         self.decoder.push(&self.buf[..n]);
         loop {
             match self.decoder.next_message::<ToHelper>() {
-                Ok(Some(message)) => self.handle(message),
+                Ok(Some(message)) => self.route(0, message),
                 Ok(None) => return Ok(true),
                 Err(error) => {
                     eprintln!("winc-pty: {error}");
@@ -518,11 +519,21 @@ impl Helper {
 
     fn handle(&mut self, message: ToHelper) {
         match message {
-            ToHelper::Pin { tab, keep } => {
-                #[cfg(windows)]
+            ToHelper::Attach { tab, .. } => self.send(&FromHelper::Failed {
+                tab,
+                reason: StartFailure::Refused,
+                program: "PTY".into(),
+                error: io::Error::from(io::ErrorKind::NotConnected).to_string(),
+            }),
+            ToHelper::Pin { tab, keep, task } => {
+                if keep
+                    && let Some(key) = task
+                    && let Some(t) = self.tabs.get_mut(&tab)
+                    && t.record.is_none()
+                {
+                    t.record = Some(path_of(key));
+                }
                 self.pin(tab, keep);
-                #[cfg(not(windows))]
-                let _ = (tab, keep);
             }
             ToHelper::Spawn {
                 tab,
@@ -675,10 +686,6 @@ impl Helper {
         replay: &[u8],
         record: Option<PathBuf>,
     ) {
-        #[cfg(windows)]
-        if self.resume_tab(id, record.as_ref(), size) {
-            return;
-        }
         if self.refuse_duplicate(id) {
             return;
         }
@@ -952,7 +959,6 @@ impl Helper {
             if tab.exit.is_some() && !tab.unfed.is_empty() {
                 read_output(tab, &mut self.buf, READ_BUDGET);
             }
-            #[cfg(windows)]
             if tab.parked {
                 // 无前端时只维持模拟器和程序之间的应答，不积压界面事件。
                 drop(tab.term.take_events());
@@ -1057,6 +1063,10 @@ fn check_process(id: u16, tab: &mut Tab, now: Instant, messages: &mut Vec<FromHe
 /// 先写临时文件再改名，读的一方不会读到写了一半的内容；没有可写的内容时删掉文件。失败时只在
 /// 标准错误上说明，不影响终端。
 fn record(tab: &Tab) {
+    // 任务的记录路径仅用于匹配，不把命令、密钥或调试输出写到磁盘。
+    if tab.banner {
+        return;
+    }
     let Some(path) = &tab.record else {
         return;
     };

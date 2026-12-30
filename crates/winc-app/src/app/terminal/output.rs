@@ -48,6 +48,7 @@ impl App {
                 client.send(&ToHelper::Pin {
                     tab: tab.id,
                     keep: false,
+                    task: None,
                 });
                 tab.keep_alive = 0;
             }
@@ -120,7 +121,7 @@ pub(crate) fn prune_in_background(dir: PathBuf, keep: HashSet<String>) {
 }
 
 /// 新的保存文件名：时间（纳秒）、进程号和计数，不会与已有的重名，只含字母、数字和 `-`。
-fn new_name() -> String {
+pub(super) fn new_name() -> String {
     use std::sync::atomic::{AtomicU64, Ordering};
     use std::time::{SystemTime, UNIX_EPOCH};
     static NEXT: AtomicU64 = AtomicU64::new(0);

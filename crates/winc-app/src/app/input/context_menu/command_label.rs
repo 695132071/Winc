@@ -336,6 +336,7 @@ pub(super) fn command_label(command: MenuCommand) -> &'static str {
         MenuCommand::MoveTerminalToDock(false) => t!("menu-terminal-move-to-bottom-panel"),
         MenuCommand::MoveTerminalToEditor => t!("terminal-move-to-editor"),
         MenuCommand::MoveTerminalToPanel => t!("terminal-move-to-panel"),
+        MenuCommand::ShareTerminal => t!("terminal-share-window"),
         MenuCommand::ToggleTerminalPin(false) => t!("terminal-keep-running"),
         MenuCommand::ToggleTerminalPin(true) => t!("terminal-stop-keeping"),
         MenuCommand::RenameTerminal => t!("cmd-rename-file"),

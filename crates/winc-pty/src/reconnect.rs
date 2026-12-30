@@ -57,23 +57,28 @@ impl Listener {
             return Err(io::Error::other("BCryptGenRandom"));
         }
         let id = u64::from_ne_bytes(bytes).max(1);
-        Ok((id, Self::bind(id)?))
+        Ok((id, Self::bind(id, true)?))
     }
 
     /// 任何一个端点已存在或创建失败时返回错误。
     ///
     /// # Errors
     /// 系统调用失败或无法建立可信连接时返回错误。
-    pub fn bind(id: u64) -> io::Result<Self> {
+    pub fn bind(id: u64, first: bool) -> io::Result<Self> {
         let open = |side, access| {
             let path: Vec<_> = name(id, side).encode_utf16().chain([0]).collect();
             // SAFETY: 路径以零结尾，默认安全属性，独占首个实例。
             let h = unsafe {
                 CreateNamedPipeW(
                     path.as_ptr(),
-                    access | FILE_FLAG_FIRST_PIPE_INSTANCE,
+                    access
+                        | if first {
+                            FILE_FLAG_FIRST_PIPE_INSTANCE
+                        } else {
+                            0
+                        },
                     PIPE_REJECT_REMOTE_CLIENTS,
-                    1,
+                    17,
                     65536,
                     65536,
                     0,

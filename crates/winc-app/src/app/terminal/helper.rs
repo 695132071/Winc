@@ -658,6 +658,7 @@ impl App {
             let editors = std::mem::take(&mut t.want_editor);
             let columns = std::mem::take(&mut t.want_groups);
             let outputs = std::mem::take(&mut t.want_outputs);
+            let shared = t.shared_output.take();
             // 等着送的输入给建好以后要看的那个标签：新建的（排在最后），或者重开时原来看的那个。
             let target = t
                 .want_active
@@ -727,21 +728,34 @@ impl App {
                 apply_docker(&mut env, host.as_ref(), docker_env);
                 let mut tab = TermTab::new(id, size);
                 tab.set_launch_target(host, open_host.as_ref(), &launch);
-                let spawn = ToHelper::Spawn {
-                    tab: id,
-                    program: launch.program,
-                    args: launch.args,
-                    login: launch.login,
-                    cwd: launch.cwd,
-                    env,
-                    scrollback,
-                    size,
-                    integration: integration.clone(),
-                    banner: Vec::new(),
-                    replay,
-                    record,
-                };
-                channel::start(client, launch.remote, spawn);
+                if let Some(name) = output.as_deref()
+                    && (Some(name) == shared.as_deref()
+                        || name.starts_with("run-")
+                        || name.starts_with("debug-"))
+                    && let Some(path) = record.as_ref()
+                {
+                    client.send(&ToHelper::Attach {
+                        tab: id,
+                        record: path.clone(),
+                        size,
+                    });
+                } else {
+                    let spawn = ToHelper::Spawn {
+                        tab: id,
+                        program: launch.program,
+                        args: launch.args,
+                        login: launch.login,
+                        cwd: launch.cwd,
+                        env,
+                        scrollback,
+                        size,
+                        integration: integration.clone(),
+                        banner: Vec::new(),
+                        replay,
+                        record,
+                    };
+                    channel::start(client, launch.remote, spawn);
+                }
                 let mut typed = false;
                 if t.tab_count() == target
                     && let Some(bytes) = t.pending_input.take()
@@ -1133,7 +1147,11 @@ impl App {
             FromHelper::Detached => {}
             FromHelper::Pinned { tab: id, session } => {
                 if let Some(tab) = t.by_id(id) {
+                    let was_pinned = tab.keep_alive != 0;
                     tab.keep_alive = session;
+                    if was_pinned != (session != 0) {
+                        self.fade_terminal_pin(id, was_pinned);
+                    }
                     self.record_session(false);
                 }
             }

@@ -929,6 +929,7 @@ pub enum MenuCommand {
     /// 终端标签：改名字。
     RenameTerminal,
     ToggleTerminalPin(bool),
+    ShareTerminal,
     CloseTerminal,
     /// 终端标签：关闭其他终端标签。
     CloseOtherTerminals,

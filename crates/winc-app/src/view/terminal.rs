@@ -1242,7 +1242,44 @@ fn draw_terminal_tab(
     };
     // 不在用的一栏正在看的标签：底色一半深、字色淡一些，与编辑区不在前台的窗格相同，看得出
     // 正在用的是哪一栏。
-    if active && app.terminal.borrowed() {
+    let amount = tab
+        .panes()
+        .filter(|pane| pane.ended.is_none())
+        .map(|pane| app.terminal.strip.pin_amount(pane.id, pane.keep_alive != 0))
+        .fold(0.0_f32, f32::max);
+    if amount > 0.0 {
+        let base = if active {
+            let weight = if app.terminal.borrowed() { 0.5 } else { 1.0 };
+            p.tab_fill.alpha(p.tab_fill.a * weight)
+        } else if hovered {
+            p.hover
+        } else {
+            p.hover.alpha(0.0)
+        };
+        let opacity = if active && !app.terminal.borrowed() {
+            0.32
+        } else if hovered {
+            0.26
+        } else {
+            0.18
+        };
+        frame.rect_clipped(rect, RADIUS_TAB, base.alpha(base.a * (1.0 - amount)), clip);
+        frame.rect_clipped(
+            rect,
+            RADIUS_TAB,
+            Color::hex(0xffa142).alpha(opacity * amount),
+            clip,
+        );
+        draw_tab_label(
+            app,
+            frame,
+            rect,
+            clip,
+            &display,
+            (text_x, active || hovered),
+            color,
+        );
+    } else if active && app.terminal.borrowed() {
         let fill = p.tab_fill.alpha(p.tab_fill.a * 0.5);
         frame.rect_clipped(rect, RADIUS_TAB, fill, clip);
         let color = if tab.ended.is_some() {

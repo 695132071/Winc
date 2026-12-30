@@ -1,5 +1,4 @@
-//! Windows 本地会话跨客户端重连。
-#![cfg(windows)]
+//! 本地会话跨客户端重连。
 use std::{
     path::Path,
     time::{Duration, Instant},
@@ -25,6 +24,7 @@ fn wait(c: &Client, mut check: impl FnMut(FromHelper) -> bool) {
     panic!("timeout");
 }
 
+#[cfg(windows)]
 #[test]
 fn powershell_survives_two_reconnects() {
     let exe = Path::new(env!("CARGO_BIN_EXE_winc-pty"));
@@ -63,7 +63,11 @@ fn powershell_survives_two_reconnects() {
             record: Some(path.as_os_str().as_encoded_bytes().to_vec()),
         });
         if tab == 1 {
-            c.send(&ToHelper::Pin { tab, keep: true });
+            c.send(&ToHelper::Pin {
+                tab,
+                keep: true,
+                task: None,
+            });
         }
         let mut next = 0;
         let mut seen = false;
@@ -102,7 +106,11 @@ fn powershell_survives_two_reconnects() {
         });
         session = next;
         if tab == 3 {
-            c.send(&ToHelper::Pin { tab, keep: false });
+            c.send(&ToHelper::Pin {
+                tab,
+                keep: false,
+                task: None,
+            });
             wait(&c, |m| matches!(m, FromHelper::Pinned { session: 0, .. }));
             assert!(winc_pty::reconnect::connect(session).is_err());
             c.send(&ToHelper::Close { tab });
@@ -116,4 +124,137 @@ fn powershell_survives_two_reconnects() {
         std::thread::sleep(Duration::from_millis(if tab == 1 { 1600 } else { 300 }));
     }
     let _ = std::fs::remove_file(path);
+}
+
+fn attach(c: &Client, tab: u16, path: &Path) {
+    wait(c, |m| matches!(m, FromHelper::Hello { .. }));
+    #[cfg(windows)]
+    let (program, args) = (
+        std::env::var("COMSPEC").unwrap(),
+        vec![
+            b"/D".to_vec(),
+            b"/Q".to_vec(),
+            b"/K".to_vec(),
+            b"echo sharing-ready".to_vec(),
+        ],
+    );
+    #[cfg(unix)]
+    let (program, args) = (
+        String::from("/bin/sh"),
+        vec![b"-c".to_vec(), b"echo sharing-ready; exec /bin/sh".to_vec()],
+    );
+    c.send(&ToHelper::Spawn {
+        tab,
+        program: Some(program.into_bytes()),
+        args,
+        login: false,
+        cwd: b"/".to_vec(),
+        env: std::env::vars()
+            .map(|(k, v)| (k.into_bytes(), v.into_bytes()))
+            .collect(),
+        scrollback: 100,
+        size: Size {
+            cols: 90,
+            rows: 24,
+            width: 900,
+            height: 480,
+        },
+        integration: None,
+        banner: b"task\r\n".to_vec(),
+        replay: Vec::new(),
+        record: Some(path.as_os_str().as_encoded_bytes().to_vec()),
+    });
+}
+
+fn output(c: &Client, tab: u16, word: &str) {
+    wait(c, |message| {
+        if let FromHelper::Frame { tab: id, frame } = message {
+            assert_eq!(id, tab);
+            c.send(&ToHelper::Credit { tab });
+            return frame.lines.iter().any(|(_, l)| l.text.trim() == word);
+        }
+        false
+    });
+}
+
+fn command(c: &Client, tab: u16, word: &str) {
+    c.send(&ToHelper::Input {
+        tab,
+        bytes: format!("echo {word}\r").into_bytes(),
+        rest: 0,
+    });
+}
+
+#[test]
+fn concurrent_windows_share_task_and_survive_owner_close() {
+    let exe = Path::new(env!("CARGO_BIN_EXE_winc-pty"));
+    let path = std::env::temp_dir().join(format!("run-share-{}", std::process::id()));
+    let first = Client::start(exe, || {}).unwrap();
+    attach(&first, 1, &path);
+    output(&first, 1, "sharing-ready");
+    first.send(&ToHelper::Pin {
+        tab: 1,
+        keep: true,
+        task: None,
+    });
+    let mut session = 0;
+    wait(&first, |m| {
+        if let FromHelper::Pinned { session: id, .. } = m {
+            session = id;
+            return true;
+        }
+        false
+    });
+    assert_ne!(session, 0);
+    let other = Client::resume(exe, session, || {}).unwrap();
+    wait(&other, |m| matches!(m, FromHelper::Hello { .. }));
+    other.send(&ToHelper::Attach {
+        tab: 42,
+        record: path.as_os_str().as_encoded_bytes().to_vec(),
+        size: Size {
+            cols: 90,
+            rows: 24,
+            width: 900,
+            height: 480,
+        },
+    });
+    output(&other, 42, "sharing-ready");
+    command(&other, 42, "second-window");
+    output(&first, 1, "second-window");
+    output(&other, 42, "second-window");
+    command(&first, 1, "original-window");
+    output(&other, 42, "original-window");
+    first.send(&ToHelper::Record {
+        tab: 1,
+        save: false,
+    });
+    first.send(&ToHelper::Close { tab: 1 });
+    drop(first);
+    command(&other, 42, "still-running");
+    output(&other, 42, "still-running");
+    other.send(&ToHelper::Close { tab: 42 });
+    let deadline = Instant::now() + Duration::from_secs(8);
+    while !matches!(other.poll(), Poll::Closed) {
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(!path.exists());
+}
+
+#[test]
+fn expired_task_cannot_launch_a_replacement() {
+    let exe = Path::new(env!("CARGO_BIN_EXE_winc-pty"));
+    let client = Client::start(exe, || {}).unwrap();
+    wait(&client, |m| matches!(m, FromHelper::Hello { .. }));
+    client.send(&ToHelper::Attach {
+        tab: 3,
+        record: b"debug-expired".to_vec(),
+        size: Size {
+            cols: 80,
+            rows: 24,
+            width: 800,
+            height: 480,
+        },
+    });
+    wait(&client, |m| matches!(m, FromHelper::Failed { tab: 3, .. }));
 }

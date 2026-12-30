@@ -257,6 +257,7 @@ pub(crate) struct TerminalPanel {
     /// 写回其中的输出，沿用文件名；空的或数量不足的部分新起一个。
     want_outputs: Vec<String>,
     resume_id: u64,
+    shared_output: Option<String>,
     /// 本机可选的 shell（[`shells`]），检测完成前为空。
     pub shells: Vec<shells::ShellChoice>,
     /// 是否已经开始检测本机的 shell。
@@ -361,7 +362,7 @@ impl TerminalPanel {
             for tab in self.group_tabs(at) {
                 tab.group_mark().hash(&mut hasher);
                 if self.group_shown(at) || self.editor_at(at).is_some() {
-                    (tab.id, tab.label(), tab.ended).hash(&mut hasher);
+                    (tab.id, tab.label(), tab.ended, tab.keep_alive).hash(&mut hasher);
                 }
             }
         }
@@ -704,6 +705,7 @@ impl App {
         t.want_shells.clear();
         t.want_outputs.clear();
         t.resume_id = 0;
+        t.shared_output = None;
         t.want_into.clear();
         t.want_editor.clear();
         t.want_active = None;

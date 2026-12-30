@@ -582,6 +582,9 @@ impl App {
                         1,
                         MenuEntry::Item(MenuCommand::ToggleTerminalPin(state), true),
                     );
+                    if state {
+                        items.insert(2, MenuEntry::Item(MenuCommand::ShareTerminal, true));
+                    }
                 }
                 items
             }

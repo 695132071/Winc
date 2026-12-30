@@ -118,16 +118,18 @@ impl Client {
         session: u64,
         wake: impl Fn() + Send + 'static,
     ) -> io::Result<Client> {
-        #[cfg(windows)]
         if session != 0 {
             match crate::reconnect::connect(session) {
                 Ok((reader, writer)) => return Self::streams(writer, reader, None, wake),
-                Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+                Err(e)
+                    if matches!(
+                        e.kind(),
+                        io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused
+                    ) => {}
                 Err(e) => return Err(e),
             }
         }
-        #[cfg(not(windows))]
-        let _ = session;
+
         Self::start(program, wake)
     }
 
@@ -157,7 +159,7 @@ impl Client {
                 lock(&received).closed = true;
                 wake();
                 if let Some(mut child) = child
-                    && !detached
+                    && (cfg!(unix) || !detached)
                 {
                     let _ = child.wait();
                 }

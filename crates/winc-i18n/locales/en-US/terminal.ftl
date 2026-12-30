@@ -168,3 +168,4 @@ terminal-git-editor-new-only = Open terminals keep their previous git editor
 
 terminal-keep-running = Keep Running When Workspace Closes
 terminal-stop-keeping = Stop Keeping Terminal Alive
+terminal-share-window = Share Terminal in New Window

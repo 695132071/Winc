@@ -15,29 +15,76 @@ struct SavedShell {
 
 impl App {
     pub(in crate::app) fn terminal_pin_state(&self, id: u16) -> Option<bool> {
-        if !cfg!(windows)
-            || winc_backend::locate(self.editor.root()?).is_some()
-            || self.terminal.crashed
-        {
+        if winc_backend::locate(self.editor.root()?).is_some() || self.terminal.crashed {
             return None;
         }
         let tab = self.terminal.all_tabs().find(|t| t.id == id)?;
         (tab.split.is_none()
             && tab.ended.is_none()
-            && tab.output.is_some()
-            && tab.run.is_none()
+            && (tab.output.is_some()
+                || (tab.run.is_some() && self.terminal_outputs_dir().is_some()))
+            && tab.run.as_ref().is_none_or(|run| run.retainable())
             && tab.local_wsl.is_none()
             && tab.remote_target.is_none())
         .then_some(tab.keep_alive != 0)
     }
 
-    pub(in crate::app) fn toggle_terminal_pin(&self, id: u16) {
-        if let Some(pinned) = self.terminal_pin_state(id)
-            && let Some(client) = &self.terminal.client
+    /// 只交给新窗口选中的标签，不传命令、参数、环境变量和其他标签。
+    pub(in crate::app) fn share_terminal(&self, id: u16) {
+        if self.terminal_pin_state(id) != Some(true) {
+            return;
+        }
+        let Some(tab) = self.terminal.all_tabs().find(|t| t.id == id) else {
+            return;
+        };
+        let Some(output) = &tab.output else {
+            return;
+        };
+        let session = TerminalSession {
+            keep_alive: tab.keep_alive,
+            tabs: vec![bytes_path(&tab.cwd)],
+            names: vec![tab.label().to_owned()],
+            outputs: vec![output.clone()],
+            open: true,
+            ..Default::default()
+        };
+        self.link
+            .shared
+            .request(crate::winc::Request::ShareTerminal(Box::new(session)));
+    }
+
+    pub(crate) fn open_shared_terminal(&mut self, session: &TerminalSession) {
+        if !self.can_restore_terminal() {
+            return;
+        }
+        self.terminal.shared_output = session.outputs.first().cloned();
+        self.restore_terminal(session);
+    }
+
+    pub(in crate::app) fn toggle_terminal_pin(&mut self, id: u16) {
+        let Some(pinned) = self.terminal_pin_state(id) else {
+            return;
+        };
+        let dir = self.terminal_outputs_dir();
+        let Some(tab) = self.terminal.by_id(id) else {
+            return;
+        };
+        let mut task = None;
+        if !pinned
+            && tab.output.is_none()
+            && let Some(run) = &tab.run
+            && let Some(dir) = dir
         {
+            let prefix = if run.debug { "debug" } else { "run" };
+            let key = format!("{prefix}-{}", output::new_name());
+            task = Some(os_bytes(dir.join(&key).as_os_str()));
+            tab.output = Some(key);
+        }
+        if let Some(client) = &self.terminal.client {
             client.send(&ToHelper::Pin {
                 tab: id,
                 keep: !pinned,
+                task,
             });
         }
     }
@@ -48,14 +95,14 @@ impl App {
         slots: &[(DocumentId, usize)],
     ) -> Option<TerminalSession> {
         let t = &self.terminal;
-        // 运行配置的标签不恢复；拆分出的终端各记成一个标签。还没建出来的（面板保存时恢复的）
+        // 运行配置仅保留明确固定且还在运行的终端，不保存命令或环境变量；拆分出的终端各记成一个标签。还没建出来的（面板保存时恢复的）
         // 也算，放进各自要去的那一栏。
         let mut columns: Vec<Vec<SavedShell>> = vec![Vec::new(); t.group_count()];
         let mut active = None;
         let focused = t.tab().map(|tab| tab.id);
         for (at, column) in columns.iter_mut().enumerate() {
             let shells = (t.group_tabs(at).iter().flat_map(|tab| tab.split_order()))
-                .filter(|tab| tab.run.is_none());
+                .filter(|tab| tab.run.is_none() || tab.keep_alive != 0);
             for tab in shells {
                 if Some(tab.id) == focused {
                     active = Some((at, column.len()));
