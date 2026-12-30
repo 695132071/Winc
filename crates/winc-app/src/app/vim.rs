@@ -272,6 +272,12 @@ impl App {
             .is_none_or(|state| state.vim.mode() == Mode::Insert && !state.vim.awaits_mapping())
     }
 
+    /// 是否处于 Vim 普通模式，且没有等待后续映射按键。
+    pub(in crate::app) fn vim_normal(&self) -> bool {
+        (self.vim.as_ref())
+            .is_some_and(|state| state.vim.mode() == Mode::Normal && !state.vim.awaits_mapping())
+    }
+
     /// 使 Vim 状态的有无与配置一致：开启时创建，关闭时结束未完成的撤销分组并销毁。
     pub(in crate::app) fn vim_apply_config(&mut self) {
         let enabled = self.config.vim_enabled == Some(true);

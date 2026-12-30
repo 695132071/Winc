@@ -19,6 +19,7 @@ mod decorations;
 mod diagnostics;
 mod diffs;
 mod documents;
+mod edit_suggestion;
 mod editor;
 mod editor_keys;
 mod events;

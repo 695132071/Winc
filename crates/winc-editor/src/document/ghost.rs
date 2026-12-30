@@ -16,7 +16,7 @@ pub struct GhostText {
     pub plugin: String,
 }
 
-fn normalize_lf(text: &str) -> String {
+pub(super) fn normalize_lf(text: &str) -> String {
     text.replace("\r\n", "\n").replace('\r', "\n")
 }
 
@@ -41,7 +41,8 @@ impl Document {
     /// 在光标位置设置幽灵文本建议。文档版本必须是 `revision`，位置 `at` 必须在文本范围内，
     /// 文字不能为空；换行统一为 `\n`。返回是否设置成功。
     ///
-    /// 已有的建议被替换。建议是否显示还取决于光标是否位于 `at`（见 [`Document::ghost`]）。
+    /// 已有的建议和编辑建议被替换。建议是否显示还取决于光标是否位于 `at`（见
+    /// [`Document::ghost`]）。
     pub fn set_ghost_text(&mut self, plugin: &str, revision: u64, at: usize, text: &str) -> bool {
         if revision != self.revision || at > self.text.end_pos() || text.is_empty() {
             return false;
@@ -60,6 +61,7 @@ impl Document {
             plugin: plugin.to_owned(),
         };
         let extra = ghost.extra_rows();
+        self.suggestion = None;
         self.ghost = Some(ghost);
         self.folds.set_ghost((extra > 0).then_some((line, extra)));
         self.inlay_epoch += 1;
@@ -90,9 +92,8 @@ impl Document {
     /// 锚点行未折叠，且文档没有按列对齐显示。
     pub fn ghost(&self) -> Option<&GhostText> {
         let ghost = self.ghost.as_ref()?;
-        let aligned = matches!(self.columns, Some((_, Some(_))));
         (ghost.revision == self.revision
-            && !aligned
+            && !self.is_aligned()
             && self.selection.is_empty()
             && self.selection.head == ghost.at
             && self.extra_selections().is_empty()
