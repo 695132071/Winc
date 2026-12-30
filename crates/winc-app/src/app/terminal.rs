@@ -256,8 +256,6 @@ pub(crate) struct TerminalPanel {
     /// `want` 里各标签上次保存最近输出的文件名（恢复现场时），和 `want` 一一对应：建标签时先
     /// 写回其中的输出，沿用文件名；空的或数量不足的部分新起一个。
     want_outputs: Vec<String>,
-    resume_id: u64,
-    shared_output: Option<String>,
     /// 本机可选的 shell（[`shells`]），检测完成前为空。
     pub shells: Vec<shells::ShellChoice>,
     /// 是否已经开始检测本机的 shell。
@@ -364,7 +362,7 @@ impl TerminalPanel {
             for tab in self.group_tabs(at) {
                 tab.group_mark().hash(&mut hasher);
                 if self.group_shown(at) || self.editor_at(at).is_some() {
-                    (tab.id, tab.label(), tab.ended, tab.keep_alive).hash(&mut hasher);
+                    (tab.id, tab.label(), tab.ended).hash(&mut hasher);
                 }
             }
         }
@@ -383,10 +381,7 @@ impl TerminalPanel {
             FromHelper::History { id, .. } => {
                 !(self.requests.iter()).any(|&(asked, _, by)| asked == *id && by == Request::Plugin)
             }
-            FromHelper::Detached
-            | FromHelper::Pinned { .. }
-            | FromHelper::Hello { .. }
-            | FromHelper::Failed { .. } => true,
+            FromHelper::Hello { .. } | FromHelper::Failed { .. } => true,
             FromHelper::Frame { tab, .. } | FromHelper::Blocks { tab, .. } => shows(*tab),
             FromHelper::Event {
                 tab,
@@ -680,21 +675,18 @@ impl App {
     pub(super) fn close_all_terminal_tabs(&mut self) {
         let t = &mut self.terminal;
         let documents: Vec<_> = t.groups.iter().filter_map(|group| group.editor).collect();
-        let all: Vec<(u16, bool, bool)> = (t.all_tabs().flat_map(TermTab::panes))
-            .map(|tab| (tab.id, tab.output.is_some(), tab.keep_alive != 0))
+        let all: Vec<(u16, bool)> = (t.all_tabs().flat_map(TermTab::panes))
+            .map(|tab| (tab.id, tab.output.is_some()))
             .collect();
         if let Some(client) = &t.client {
-            for &(tab, saved, pinned) in &all {
-                if pinned {
-                    continue;
-                }
+            for &(tab, saved) in &all {
                 if saved {
                     client.send(&ToHelper::Record { tab, save: true });
                 }
                 client.send(&ToHelper::Close { tab });
             }
         }
-        let ids: Vec<u16> = all.into_iter().map(|(id, ..)| id).collect();
+        let ids: Vec<u16> = all.into_iter().map(|(id, _)| id).collect();
         t.tabs.clear();
         t.groups.clear();
         t.group_at = 0;
@@ -706,8 +698,6 @@ impl App {
         t.want_names.clear();
         t.want_shells.clear();
         t.want_outputs.clear();
-        t.resume_id = 0;
-        t.shared_output = None;
         t.want_into.clear();
         t.want_editor.clear();
         t.want_active = None;
@@ -766,8 +756,7 @@ impl App {
     /// 终端中是否有程序在运行、关闭前需要确认；设置中关闭了确认（`terminal.confirmClose`）时为假。
     pub(crate) fn terminal_busy(&self) -> bool {
         self.config.terminal_confirm_close != Some(false)
-            && (self.terminal.all_tabs().flat_map(TermTab::panes))
-                .any(|t| t.keep_alive == 0 && t.busy().is_some())
+            && (self.terminal.all_tabs().flat_map(TermTab::panes)).any(|t| t.busy().is_some())
     }
 
     /// 退出、关闭窗口、换目录或关闭目录（`request`）前，终端中仍有程序在运行时先确认
@@ -783,7 +772,6 @@ impl App {
             return false;
         }
         let busy: Vec<&str> = (self.terminal.all_tabs().flat_map(TermTab::panes))
-            .filter(|tab| tab.keep_alive == 0 || matches!(request, CloseRequest::Tabs(..)))
             .filter(|tab| match &request {
                 CloseRequest::Tabs(_, ids) => self
                     .terminal

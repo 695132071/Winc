@@ -60,8 +60,6 @@ struct Drag {
 /// 标签栏的动画和拖动。
 #[derive(Default)]
 pub(crate) struct Strip {
-    /// 仅在后台保留状态切换时记录标签编号、起始色比例和时钟。
-    pin_fades: Vec<(u16, f32, Clock)>,
     /// 上一帧各标签沿排列方向的长度，横向为宽度，竖向为高度（逻辑像素）。
     pub sizes: Vec<f32>,
     /// 横向排列时各标签的名字需要的宽度（含内边距，逻辑像素）：每帧重新量，缓冲区复用。
@@ -98,15 +96,6 @@ pub(crate) struct Strip {
 }
 
 impl Strip {
-    /// 终端标签当前的橙色比例。切换方向时从当前颜色继续。
-    pub(crate) fn pin_amount(&self, id: u16, pinned: bool) -> f32 {
-        let target = if pinned { 1.0 } else { 0.0 };
-        self.pin_fades
-            .iter()
-            .find(|(key, ..)| *key == id)
-            .map_or(target, |(_, from, clock)| clock.between(*from, target))
-    }
-
     /// 设置排列方向；方向变化时结束旧方向上的动画和拖动。
     pub fn orient(&mut self, vertical: bool) {
         if self.vertical == vertical {
@@ -172,8 +161,7 @@ impl Strip {
 
     /// 是否有出现、消失或滑动的动画还没结束。
     pub fn animating(&self) -> bool {
-        !self.pin_fades.is_empty()
-            || !self.opening.is_empty()
+        !self.opening.is_empty()
             || !self.closing.is_empty()
             || !self.slides.is_empty()
             || self.stop_motion.is_some()
@@ -182,7 +170,6 @@ impl Strip {
 
     /// 去掉结束了的动画。
     pub fn settle(&mut self) {
-        self.pin_fades.retain(|(_, _, clock)| !clock.done());
         self.opening.retain(|(_, c)| !c.done());
         self.closing.retain(|g| !g.clock.done());
         self.slides.retain(|s| !s.2.done());
@@ -208,20 +195,6 @@ impl App {
             self.terminal.strip.position = Presence::default();
         }
         self.terminal.strip.position.track(vertical, clock);
-    }
-
-    pub(super) fn fade_terminal_pin(&mut self, id: u16, was_pinned: bool) {
-        let clock = self.strip_clock();
-        let strip = &mut self.terminal.strip;
-        let from = strip.pin_amount(id, was_pinned);
-        strip.pin_fades.retain(|(key, ..)| *key != id);
-        if let Some(clock) = clock {
-            strip.pin_fades.push((
-                id,
-                from,
-                clock.lasting(std::time::Duration::from_millis(260)),
-            ));
-        }
     }
 
     fn strip_clock(&mut self) -> Option<Clock> {

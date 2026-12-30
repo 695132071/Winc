@@ -19,7 +19,7 @@ pub const MAGIC: [u8; 8] = *b"winc-pty";
 /// 协议版本号。
 ///
 /// 消息的格式每变化一次加一。
-pub const VERSION: u32 = 19;
+pub const VERSION: u32 = 18;
 /// 一条消息的长度上限（字节，64 MiB）。
 ///
 /// 超过上限的消息视为对方出错并断开连接，避免一个错误的长度使对端分配数 GB 内存。
@@ -736,24 +736,6 @@ pub const RAW_CMD_TAIL: &[u8] = &[0xff];
 /// 主程序发给辅助进程的消息。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ToHelper {
-    /// 只接回已有进程；目标消失时禁止启动替代程序。
-    Attach {
-        /// 当前窗口的标签号。
-        tab: u16,
-        /// 与原标签匹配的本地记录路径。
-        record: Vec<u8>,
-        /// 当前窗口尺寸。
-        size: Size,
-    },
-    /// 设置本地 shell 是否在连接结束后保持运行。
-    Pin {
-        /// 标签编号。
-        tab: u16,
-        /// 是否保留。
-        keep: bool,
-        /// 首次固定运行或调试任务时分配的标识，不用于保存输出。
-        task: Option<Vec<u8>>,
-    },
     /// 新建一个终端。
     Spawn {
         /// 标签号，由主程序分配，不复用。
@@ -924,15 +906,6 @@ pub enum RemoteRequest {
 /// 辅助进程发给主程序的消息。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FromHelper {
-    /// 固定操作的结果。会话号为零表示没有保留。
-    Pinned {
-        /// 标签编号。
-        tab: u16,
-        /// 零表示未保留。
-        session: u64,
-    },
-    /// 本次连接已结束，辅助进程仍持有终端。
-    Detached,
     /// 握手，辅助进程启动后的第一条消息。
     Hello {
         /// 魔数，应等于 [`MAGIC`]。

@@ -74,10 +74,6 @@ pub(super) enum Redraw {
 }
 
 impl Blocks {
-    pub(super) fn invalidate(&mut self) {
-        self.signature = 0;
-    }
-
     /// 开始新提示符对应的块，返回块编号，编号记在提示符所在的行上。
     pub fn prompt(&mut self) -> u32 {
         self.next_id = self.next_id.wrapping_add(1).max(1);

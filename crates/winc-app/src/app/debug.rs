@@ -246,31 +246,6 @@ impl App {
 
     /// 退出应用前同步终止所有调试适配器，避免子进程在主进程退出后残留。
     pub(in crate::app) fn shutdown_debugging(&mut self) {
-        // 仅在退出时保留用户选中的终端，显式停止调试仍按原规则处理。
-        let retained = |folder: &std::path::Path, name: &str| {
-            self.terminal.all_tabs().flat_map(|t| t.panes()).any(|t| {
-                t.keep_alive != 0
-                    && t.run
-                        .as_ref()
-                        .is_some_and(|r| r.debug && r.folder == folder && r.config.name == name)
-            })
-        };
-        if self
-            .debug
-            .building
-            .as_ref()
-            .is_some_and(|b| retained(&b.entry.folder, &b.name))
-        {
-            self.debug.building = None;
-        }
-        if let Some(s) = self.debug.sessions.first_mut()
-            && s.terminal
-                .as_ref()
-                .is_some_and(|name| retained(&s.entry.folder, name))
-        {
-            s.terminal = None;
-        }
-
         self.debug.restart = None;
         self.cancel_debug_build();
         self.stop_debuggee();

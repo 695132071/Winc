@@ -126,8 +126,6 @@ pub enum SettingsTarget {
 pub enum Request {
     /// 新建一个窗口；带目录时在里面打开它，目录已经开在某个窗口里时切到那个窗口。
     NewWindow(Option<PathBuf>),
-    /// 在独立窗口接入一个已固定的终端，不复制工作区。
-    ShareTerminal(Box<winc_config::TerminalSession>),
     /// 新建一个窗口并在其中打开指定文件。
     NewWindowFile(PathBuf),
     /// 打开或聚焦全局单例的独立「设置」窗口。
@@ -1046,13 +1044,6 @@ impl Winc {
                 match request {
                     Request::NewWindow(folder) => {
                         self.new_window(event_loop, folder, None, true);
-                    }
-                    Request::ShareTerminal(session) => {
-                        if let Some(key) = self.new_window_for_content(event_loop, None, None, true)
-                            && let Some(app) = self.by_key(key)
-                        {
-                            app.open_shared_terminal(&session);
-                        }
                     }
                     Request::NewWindowFile(file) => {
                         if let Some(key) = self.new_window_for_content(event_loop, None, None, true)

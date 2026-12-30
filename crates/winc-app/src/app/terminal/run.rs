@@ -79,11 +79,6 @@ pub(crate) struct RunEntry {
 }
 
 impl RunEntry {
-    /// 允许本地运行配置和调试终端；插件、安装任务由原调用方管理。
-    pub(super) fn retainable(&self) -> bool {
-        self.install.is_none() && self.plugin.is_none() && !self.code && self.managed.is_none()
-    }
-
     pub(in crate::app) fn new(folder: PathBuf, config: RunConfig) -> Self {
         Self {
             folder,

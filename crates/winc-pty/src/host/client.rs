@@ -106,39 +106,6 @@ impl Client {
         let stdin = child.stdin.take().expect("stdin 是管道");
         let stdout = child.stdout.take().expect("stdout 是管道");
 
-        Self::streams(stdin, stdout, Some(child), wake)
-    }
-
-    /// 工作区中有保留会话时尝试接回，失效的记录退回普通启动。
-    ///
-    /// # Errors
-    /// 系统调用失败或无法建立可信连接时返回错误。
-    pub fn resume(
-        program: &Path,
-        session: u64,
-        wake: impl Fn() + Send + 'static,
-    ) -> io::Result<Client> {
-        if session != 0 {
-            match crate::reconnect::connect(session) {
-                Ok((reader, writer)) => return Self::streams(writer, reader, None, wake),
-                Err(e)
-                    if matches!(
-                        e.kind(),
-                        io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused
-                    ) => {}
-                Err(e) => return Err(e),
-            }
-        }
-
-        Self::start(program, wake)
-    }
-
-    fn streams(
-        stdin: impl Write + Send + 'static,
-        stdout: impl Read + Send + 'static,
-        child: Option<std::process::Child>,
-        wake: impl Fn() + Send + 'static,
-    ) -> io::Result<Client> {
         let outbox = Arc::new((Mutex::new(Outbox::default()), Condvar::new()));
         let pending = Arc::clone(&outbox);
         thread::Builder::new()
@@ -153,16 +120,12 @@ impl Client {
         thread::Builder::new()
             .name("winc-pty 读".into())
             .spawn(move || {
-                let detached = read_messages(stdout, &received, &handlers, &flag, &wake);
+                read_messages(stdout, &received, &handlers, &flag, &wake);
                 lock(&handlers).clear();
-                // 辅助进程退出、转入后台或数据不对：再唤醒一次，让主程序发现并回收辅助进程。
+                // 辅助进程退出了（或者数据不对）：再唤醒一次，让主程序发现并回收辅助进程。
                 lock(&received).closed = true;
                 wake();
-                if let Some(mut child) = child
-                    && (cfg!(unix) || !detached)
-                {
-                    let _ = child.wait();
-                }
+                let _ = child.wait();
             })?;
 
         Ok(Client {
@@ -255,24 +218,24 @@ fn write_messages(mut stdin: impl Write, outbox: &(Mutex<Outbox>, Condvar)) {
 /// 读线程：把辅助进程发来的字节拼成消息放进队列，每批唤醒一次事件循环。远端终端的请求不进队列，
 /// 直接交给 `remotes` 中的函数。
 ///
-/// 收到后台保留确认时返回真；辅助进程退出、数据不对时返回假。
+/// 辅助进程退出、数据不对时返回。
 fn read_messages(
     mut stdout: impl Read,
     inbox: &Mutex<Inbox>,
     remotes: &Mutex<BTreeMap<u16, RemoteHandler>>,
     woken: &AtomicBool,
     wake: &dyn Fn(),
-) -> bool {
+) {
     let mut decoder = Decoder::default();
     // 一次读 64 KiB：辅助进程一轮发的消息通常远小于它，读的次数少。
     let mut buf = vec![0; 64 << 10];
     loop {
         let n = match stdout.read(&mut buf) {
-            Ok(0) => return false,
+            Ok(0) => return,
             Ok(n) => n,
             // 被信号打断的不算辅助进程退出，再读。
             Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
-            Err(_) => return false,
+            Err(_) => return,
         };
         decoder.push(&buf[..n]);
         // 一次读到的消息一起放进队列：辅助进程一轮发的（比如重排以后的块和帧）主程序一起取到，
@@ -280,7 +243,6 @@ fn read_messages(
         let mut batch = Vec::new();
         let result = loop {
             match decoder.next_message::<FromHelper>() {
-                Ok(Some(FromHelper::Detached)) => return true,
                 Ok(Some(FromHelper::Remote { tab, request })) => {
                     let mut remotes = lock(remotes);
                     if request == RemoteRequest::Close {
@@ -300,7 +262,7 @@ fn read_messages(
         lock(inbox).messages.extend(batch);
         if let Err(error) = result {
             eprintln!("winc: {error}");
-            return false;
+            return;
         }
         if !woken.swap(true, Ordering::AcqRel) {
             wake();

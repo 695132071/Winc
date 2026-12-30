@@ -89,9 +89,6 @@ pub(super) fn session_json(session: &Session) -> Json {
             fields.push(("shells", Json::Array(shells.collect())));
         }
         // 都没保存输出时不写。
-        if t.keep_alive != 0 {
-            fields.push(("keepAlive", Json::String(format!("{:016x}", t.keep_alive))));
-        }
         if t.outputs.iter().any(|o| !o.is_empty()) {
             let outputs = t.outputs.iter().map(|o| Json::String(o.clone()));
             fields.push(("outputs", Json::Array(outputs.collect())));
@@ -350,11 +347,6 @@ pub(super) fn read_session(
             tabs,
             names: names.unwrap_or_default(),
             shells: shells.unwrap_or_default(),
-            keep_alive: t
-                .get("keepAlive")
-                .and_then(Json::as_str)
-                .and_then(|s| u64::from_str_radix(s, 16).ok())
-                .unwrap_or_default(),
             outputs: outputs.unwrap_or_default(),
             open: t.get("open").and_then(Json::as_bool).unwrap_or(false),
             maximized: t.get("maximized").and_then(Json::as_bool).unwrap_or(false),

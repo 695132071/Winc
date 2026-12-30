@@ -25,10 +25,6 @@ pub(super) mod kind {
     pub const STOP: u8 = 9;
     /// 保存或删掉最近的输出。
     pub const RECORD: u8 = 10;
-    pub const PIN: u8 = 14;
-    pub const ATTACH: u8 = 15;
-    pub const PINNED: u8 = 90;
-    pub const DETACHED: u8 = 91;
     /// 取一段输出。
     pub const OUTPUT: u8 = 11;
     /// 新建程序在远端运行的终端。
@@ -142,18 +138,6 @@ impl Message for ToHelper {
             ToHelper::Clear { tab } => {
                 w.u8(kind::CLEAR);
                 w.u16(*tab);
-            }
-            ToHelper::Attach { tab, record, size } => {
-                w.u8(kind::ATTACH);
-                w.u16(*tab);
-                w.bytes(record);
-                w.size(*size);
-            }
-            ToHelper::Pin { tab, keep, task } => {
-                w.u8(kind::PIN);
-                w.u16(*tab);
-                w.bool(*keep);
-                w.opt_bytes(task.as_deref());
             }
             ToHelper::Record { tab, save } => {
                 w.u8(kind::RECORD);
@@ -271,16 +255,6 @@ impl Message for ToHelper {
                 end: r.u64()?,
             },
             kind::CLEAR => ToHelper::Clear { tab: r.u16()? },
-            kind::ATTACH => ToHelper::Attach {
-                tab: r.u16()?,
-                record: r.bytes()?.to_vec(),
-                size: r.size()?,
-            },
-            kind::PIN => ToHelper::Pin {
-                tab: r.u16()?,
-                keep: r.bool()?,
-                task: r.opt_bytes()?,
-            },
             kind::RECORD => ToHelper::Record {
                 tab: r.u16()?,
                 save: r.bool()?,
@@ -331,18 +305,11 @@ impl Message for ToHelper {
     }
 }
 
-impl FromHelper {
-    /// 按接收窗口的标签号编码，避免为每个窗口复制整帧。
-    pub fn encode_for(&self, out: &mut Vec<u8>, local: Option<u16>) {
+impl Message for FromHelper {
+    fn encode(&self, out: &mut Vec<u8>) {
         let mut w = Writer::begin(out);
 
         match self {
-            FromHelper::Pinned { tab, session } => {
-                w.u8(kind::PINNED);
-                w.u16(local.unwrap_or(*tab));
-                w.u64(*session);
-            }
-            FromHelper::Detached => w.u8(kind::DETACHED),
             FromHelper::Hello {
                 magic,
                 version,
@@ -355,7 +322,7 @@ impl FromHelper {
             }
             FromHelper::Frame { tab, frame } => {
                 w.u8(kind::FRAME);
-                w.u16(local.unwrap_or(*tab));
+                w.u16(*tab);
                 w.u16(frame.cols);
                 w.u16(frame.rows);
                 w.bool(frame.full);
@@ -385,7 +352,7 @@ impl FromHelper {
                 more,
             } => {
                 w.u8(kind::LINES);
-                w.u16(local.unwrap_or(*tab));
+                w.u16(*tab);
                 w.u32(*id);
                 w.u64(*start);
                 w.u32(lines.len() as u32);
@@ -396,12 +363,12 @@ impl FromHelper {
             }
             FromHelper::Event { tab, event } => {
                 w.u8(kind::EVENT);
-                w.u16(local.unwrap_or(*tab));
+                w.u16(*tab);
                 w.event(event);
             }
             FromHelper::Blocks { tab, blocks, early } => {
                 w.u8(kind::BLOCKS);
-                w.u16(local.unwrap_or(*tab));
+                w.u16(*tab);
                 w.u32(blocks.len() as u32);
                 for block in blocks {
                     w.block(block);
@@ -410,18 +377,18 @@ impl FromHelper {
             }
             FromHelper::Process { tab, name } => {
                 w.u8(kind::PROCESS);
-                w.u16(local.unwrap_or(*tab));
+                w.u16(*tab);
                 w.bytes(name.as_bytes());
             }
             FromHelper::Exited { tab, code, signal } => {
                 w.u8(kind::EXITED);
-                w.u16(local.unwrap_or(*tab));
+                w.u16(*tab);
                 w.i32(*code);
                 w.u8(signal.unwrap_or(0));
             }
             FromHelper::Disconnected { tab } => {
                 w.u8(kind::DISCONNECTED);
-                w.u16(local.unwrap_or(*tab));
+                w.u16(*tab);
             }
             FromHelper::Failed {
                 tab,
@@ -430,7 +397,7 @@ impl FromHelper {
                 error,
             } => {
                 w.u8(kind::FAILED);
-                w.u16(local.unwrap_or(*tab));
+                w.u16(*tab);
                 w.u8(match reason {
                     StartFailure::NotFound => 0,
                     StartFailure::Refused => 1,
@@ -440,7 +407,7 @@ impl FromHelper {
             }
             FromHelper::Remote { tab, request } => {
                 w.u8(kind::REMOTE_REQUEST);
-                w.u16(local.unwrap_or(*tab));
+                w.u16(*tab);
                 match request {
                     RemoteRequest::Start { command, size } => {
                         w.u8(0);
@@ -465,20 +432,11 @@ impl FromHelper {
         }
         w.finish();
     }
-}
-impl Message for FromHelper {
-    fn encode(&self, out: &mut Vec<u8>) {
-        self.encode_for(out, None);
-    }
+
     fn decode(data: &[u8]) -> Result<Self, DecodeError> {
         let mut r = Reader::new(data);
 
         let message = match r.u8()? {
-            kind::PINNED => FromHelper::Pinned {
-                tab: r.u16()?,
-                session: r.u64()?,
-            },
-            kind::DETACHED => FromHelper::Detached,
             kind::HELLO => FromHelper::Hello {
                 magic: *r.take(8)?.first_chunk().ok_or(DecodeError("魔数不完整"))?,
                 version: r.u32()?,

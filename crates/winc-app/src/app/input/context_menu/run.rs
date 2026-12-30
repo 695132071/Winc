@@ -306,8 +306,6 @@ impl App {
                     return;
                 };
                 match command {
-                    MenuCommand::ShareTerminal => self.share_terminal(id),
-                    MenuCommand::ToggleTerminalPin(_) => self.toggle_terminal_pin(id),
                     MenuCommand::RenameTerminal => self.open_terminal_rename(index),
                     MenuCommand::SplitTerminal(axis) => {
                         self.activate_terminal_tab(index);
