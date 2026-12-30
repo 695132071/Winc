@@ -830,6 +830,11 @@ enum Drag {
         start_x: f32,
         start_width: f32,
     },
+    /// 拖动日志详情栏中「提交信息」抽屉上沿的分隔线：按下时的纵坐标、抽屉当时的高度。
+    LogCommitInfoDivider {
+        start_y: f32,
+        start_height: f32,
+    },
     /// 拖动日志标签中分支面板的右边缘：按下时的横坐标、面板当时的宽度。
     LogBranches {
         start_x: f32,
