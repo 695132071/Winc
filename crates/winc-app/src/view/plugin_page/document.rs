@@ -88,7 +88,7 @@ pub(super) fn draw(
             && !paint.background;
         app.paint_ink(view, frame, (focused, paint.background));
     }
-    let (scroll, max, status) = state.unwrap_or((0., 0., Status::Failed));
+    let ([across, (scroll, max)], status) = state.unwrap_or(([(0., 0.); 2], Status::Failed));
     if !matches!(status, Status::Ready) {
         let label = if let Status::Message(ref message) = status {
             message.as_ref()
@@ -113,5 +113,8 @@ pub(super) fn draw(
         .show(app, Some((id, false)), area, clip, scroll, max)
     {
         frame.within(clip, |frame| draw_thumb(frame, &p, thumb, look));
+    }
+    if let Some((thumb, look)) = paint.bars.show_across(app, id, clip, across) {
+        draw_thumb(frame, &p, thumb, look);
     }
 }
