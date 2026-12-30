@@ -27,6 +27,7 @@ mod folders;
 pub(in crate::app) mod format;
 mod ghost;
 mod host;
+pub(in crate::app) mod hover;
 mod language;
 mod lifetime;
 mod mailbox;
@@ -1005,6 +1006,7 @@ impl App {
                     patterns: Vec::new(),
                     completion: None,
                     formatting: None,
+                    hover: Vec::new(),
                     worktrees: false,
                     messages: false,
                 }),

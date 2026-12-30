@@ -858,6 +858,7 @@ impl App {
             Inbound::PageReply { id, success, body } => {
                 if !self.code_completion_reply(plugin, id, Some(&body))
                     && !self.code_format_reply(plugin, id, Some(&body))
+                    && !self.code_hover_reply(plugin, id, Some(&body))
                     && !self.view_reply(plugin, id, Some(body.clone()))
                     && !self.staged_reply(plugin, id, body, received)
                 {
@@ -930,6 +931,7 @@ impl App {
                 self.code_log(plugin, &text);
                 if self.code_completion_reply(plugin, id, None)
                     || self.code_format_reply(plugin, id, None)
+                    || self.code_hover_reply(plugin, id, None)
                     || self.view_reply(plugin, id, None)
                 {
                     return;

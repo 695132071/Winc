@@ -205,6 +205,7 @@ fn limits() -> Json {
             "completionTriggerCharacters",
             number(winc_config::plugin::MAX_COMPLETION_TRIGGERS),
         ),
+        ("hoverBytes", number(crate::app::lsp::hover::MARKUP_BYTES)),
         ("formatMs", number(formatting::TIMEOUT.as_millis() as usize)),
         (
             "formatOnSaveMs",
@@ -318,6 +319,7 @@ pub(in crate::app::plugins::code) fn capabilities() -> Json {
                 "winc/canvasFrame",
                 "winc/completion",
                 "winc/format",
+                "winc/hover",
             ]),
         ),
         (
@@ -461,6 +463,10 @@ pub(in crate::app::plugins::code) fn capabilities() -> Json {
                 (
                     "winc/format",
                     "document revision language options options.tabSize options.insertSpaces range range.start range.end edits edits.start edits.end edits.text",
+                ),
+                (
+                    "winc/hover",
+                    "document revision position contents contents.kind contents.value",
                 ),
                 ("$/cancelRequest", "id"),
                 (

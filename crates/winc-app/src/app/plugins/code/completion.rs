@@ -314,7 +314,7 @@ fn brief(item: &CompletionItem) -> Json {
 
 impl App {
     /// 插件 `name` 的进程是否正在运行、跟踪着文档 `doc`，且文档已附着到本次启动。
-    fn completion_tracks(&self, name: &str, doc: &Document) -> bool {
+    pub(super) fn completion_tracks(&self, name: &str, doc: &Document) -> bool {
         (self.plugins.as_ref())
             .and_then(|plugins| plugins.code.running.get(name))
             .is_some_and(|process| {
@@ -376,22 +376,6 @@ impl App {
         plugin: &str,
         ask: &Ask<'_>,
     ) -> Option<(u64, u64)> {
-        let running = (self.plugins.as_ref()).and_then(|p| p.code.running.get(plugin));
-        let process = running.filter(|p| p.running())?;
-        let generation = process.generation;
-        let already_at_revision = (process.followed.get(&ask.document))
-            .and_then(|followed| followed.sent.back())
-            .is_some_and(|&(sent, _)| sent == ask.revision)
-            && (self.editor.document(ask.document))
-                .is_some_and(|doc| doc.plugin_attached(generation));
-        if !already_at_revision
-            && !matches!(
-                self.code_flush_document(plugin, ask.document, ask.revision, &mut None),
-                super::documents::Flush::Ready
-            )
-        {
-            return None;
-        }
         let spec = (self.plugins.as_ref())
             .and_then(|p| p.active.code.get(plugin))
             .and_then(|spec| spec.completion.as_ref())?;
@@ -415,11 +399,37 @@ impl App {
             let sent = items.iter().take(MAX_SENT).map(brief).collect();
             fields.push(("items", Json::Array(sent)));
         }
-        let params = Json::object(fields);
+        self.code_document_ask(plugin, (ask.document, ask.revision), METHOD, fields)
+    }
+
+    /// 向插件 `plugin` 发出涉及文档版本 `(document, revision)` 的请求，返回插件进程的启动序号和
+    /// 请求序号。插件没有持有文档的这一版本或无法接收时返回 `None`。
+    pub(super) fn code_document_ask(
+        &mut self,
+        plugin: &str,
+        (document, revision): (DocumentId, u64),
+        method: &str,
+        fields: Vec<(&'static str, Json)>,
+    ) -> Option<(u64, u64)> {
+        let running = (self.plugins.as_ref()).and_then(|p| p.code.running.get(plugin));
+        let process = running.filter(|p| p.running())?;
+        let generation = process.generation;
+        let already_at_revision = (process.followed.get(&document))
+            .and_then(|followed| followed.sent.back())
+            .is_some_and(|&(sent, _)| sent == revision)
+            && (self.editor.document(document)).is_some_and(|doc| doc.plugin_attached(generation));
+        if !already_at_revision
+            && !matches!(
+                self.code_flush_document(plugin, document, revision, &mut None),
+                super::documents::Flush::Ready
+            )
+        {
+            return None;
+        }
         let process = (self.plugins.as_mut()).and_then(|p| p.code.running.get_mut(plugin))?;
         process.tokens += 1;
         let token = process.tokens;
-        let body = messages::request(Json::Number(token as f64), METHOD, params);
+        let body = messages::request(Json::Number(token as f64), method, Json::object(fields));
         process
             .send(body, Instant::now())
             .then_some((generation, token))
