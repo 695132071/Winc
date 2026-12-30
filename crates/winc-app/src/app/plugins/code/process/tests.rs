@@ -1181,3 +1181,101 @@ fn closing_preserves_quit_cross_pane_tabs_and_unwedges_after_plugins_drop() {
     assert!(app.editor.document(page).is_none());
     assert!(!app.has_queued_page_closes());
 }
+
+/// 附加目录内的文档纳入工作区文件权限的文档同步与动作上下文，移除目录后退出授权并关闭订阅。
+#[test]
+fn extra_folder_document_sync_and_context_follow_folder_changes() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = winc_config::files::canonicalize(dir.path()).unwrap();
+    let repo_a = base.join("repo-a");
+    let repo_b = base.join("repo-b");
+    let outside = base.join("outside");
+    std::fs::create_dir_all(&repo_a).unwrap();
+    std::fs::create_dir_all(&repo_b).unwrap();
+    std::fs::create_dir_all(&outside).unwrap();
+    let file_a = repo_a.join("a.go");
+    let file_b = repo_b.join("b.go");
+    let file_out = outside.join("c.go");
+    std::fs::write(&file_a, "package a\n").unwrap();
+    std::fs::write(&file_b, "package b\n").unwrap();
+    std::fs::write(&file_out, "package c\n").unwrap();
+
+    let mut app = App::for_test(Editor::default(), Config::default());
+    app.plugins = Some(Box::default());
+    app.editor.workspace = Some(winc_editor::Workspace::open_later(&repo_a).unwrap());
+    app.add_folder(&repo_b);
+    app.code_fake_grants(ID, &[winc_config::plugin::Permission::WorkspaceFiles]);
+    app.code_fake_documents(ID, &["go"]);
+    app.code_fake_start(ID, "ghosttab");
+
+    app.open_text_path(&file_a);
+    let doc_a = app.editor.active().unwrap().id;
+    app.open_text_path(&file_b);
+    let doc_b = app.editor.active().unwrap().id;
+    app.open_text_path(&file_out);
+    let doc_out = app.editor.active().unwrap().id;
+
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let mut opened = Vec::new();
+    while Instant::now() < deadline {
+        app.code_documents_tick(Instant::now());
+        for raw in app.code_fake_sent(ID) {
+            let msg = Json::parse(&raw).unwrap();
+            if msg.get("method").and_then(Json::as_str) == Some("winc/documentOpened")
+                && let Some(doc) = msg
+                    .get("params")
+                    .and_then(|p| p.get("document"))
+                    .and_then(Json::as_number)
+            {
+                opened.push(DocumentId(doc as u64));
+            }
+        }
+        if opened.contains(&doc_a) && opened.contains(&doc_b) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(opened.contains(&doc_a));
+    assert!(opened.contains(&doc_b));
+    assert!(!opened.contains(&doc_out));
+
+    // 动作上下文对附加目录中的标签保留路径，对工作区外标签省略路径。
+    let ctx_b = app.code_context_for(ID, targets::CodeSource::Key, PluginTarget::Tab(doc_b));
+    assert_eq!(
+        ctx_b.get("path").and_then(Json::as_str),
+        Some(file_b.to_string_lossy().as_ref())
+    );
+    let ctx_out = app.code_context_for(ID, targets::CodeSource::Key, PluginTarget::Tab(doc_out));
+    assert!(ctx_out.get("path").is_none());
+
+    // 移除附加目录后，动作上下文立即脱敏，文档订阅退出授权并发送 documentClosed，主目录保留。
+    app.remove_folder(&repo_b);
+    let ctx_b_after = app.code_context_for(ID, targets::CodeSource::Key, PluginTarget::Tab(doc_b));
+    assert!(ctx_b_after.get("path").is_none());
+
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let mut closed = Vec::new();
+    while Instant::now() < deadline {
+        app.code_documents_tick(Instant::now());
+        for raw in app.code_fake_sent(ID) {
+            let msg = Json::parse(&raw).unwrap();
+            if msg.get("method").and_then(Json::as_str) == Some("winc/documentClosed")
+                && let Some(doc) = msg
+                    .get("params")
+                    .and_then(|p| p.get("document"))
+                    .and_then(Json::as_number)
+            {
+                closed.push(DocumentId(doc as u64));
+            }
+        }
+        if closed.contains(&doc_b) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(closed.contains(&doc_b));
+    assert!(!closed.contains(&doc_a));
+    let followed = &app.plugins.as_ref().unwrap().code.running[ID].followed;
+    assert!(followed.contains_key(&doc_a));
+    assert!(!followed.contains_key(&doc_b));
+}

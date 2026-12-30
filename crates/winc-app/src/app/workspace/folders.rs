@@ -273,6 +273,7 @@ impl App {
         self.index_folder();
         self.remember_session();
         self.refresh_project_icon();
+        self.code_watch_host();
         self.update_window_title();
         self.relayout();
         self.request_redraw();
