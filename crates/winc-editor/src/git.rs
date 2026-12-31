@@ -1163,17 +1163,17 @@ impl Git {
 
     /// 返回普通文件在 `git` 中的模式：可执行文件为 `100755`，其余为 `100644`。
     ///
-    /// 文件系统没有可执行位或 `core.fileMode` 为假时沿用暂存区中记录的模式。`tracked` 记下
-    /// 这项设置，供同一仓库的下一个文件使用。
+    /// 暂存时用 `tracked` 缓存 `core.fileMode`。取消暂存时不传，直接沿用索引中的模式。
     fn file_mode(
         &self,
         root: &Path,
         path: &Path,
         relative: &OsStr,
-        tracked: &std::cell::OnceCell<bool>,
+        tracked: Option<&std::cell::OnceCell<bool>>,
         cancel: &Cancel,
     ) -> Result<&'static str, String> {
-        if let Ok(meta) = winc_backend::fs::metadata(path)
+        if let Some(tracked) = tracked
+            && let Ok(meta) = winc_backend::fs::metadata(path)
             && let Some(unix) = meta.unix
             && *tracked.get_or_init(|| self.enabled(root, "core.fileMode", cancel))
         {
@@ -1192,7 +1192,11 @@ impl Git {
         // 情况下磁盘上的普通文件已经取代了链接。
         Ok(match entry.get(..7) {
             Some(b"100755 ") => "100755",
-            Some(b"120000 ") if !self.enabled(root, "core.symlinks", cancel) => "120000",
+            Some(b"120000 ")
+                if tracked.is_none() || !self.enabled(root, "core.symlinks", cancel) =>
+            {
+                "120000"
+            }
             _ => "100644",
         })
     }
