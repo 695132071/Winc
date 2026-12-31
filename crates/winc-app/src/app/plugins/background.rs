@@ -169,8 +169,8 @@ impl Destination {
     pub(in crate::app) fn from_command(
         output: &CommandOutput,
         (doc, active): (Option<&winc_editor::Document>, Option<DocumentId>),
-        (base, dir): (&Path, &Path),
-        expand: impl FnOnce(&str) -> Option<String>,
+        dir: &Path,
+        expand: impl FnOnce(&str) -> Option<(PathBuf, String)>,
     ) -> Result<Self, &'static str> {
         let edit = |doc: Option<&winc_editor::Document>| {
             let doc = doc.ok_or(t!("settings-plugin-command-document-required"))?;
@@ -234,13 +234,10 @@ impl Destination {
             CommandOutput::Clipboard => Self::Clipboard,
             CommandOutput::OpenFolder => Self::OpenFolder(dir.to_path_buf()),
             CommandOutput::Open { path } => {
-                let relative = expand(path)
-                    .filter(|path| winc_config::plugin::relative_path(path).is_some())
+                let (base, relative) = expand(path)
+                    .filter(|(_, path)| winc_config::plugin::relative_path(path).is_some())
                     .ok_or(t!("settings-plugin-command-output-path"))?;
-                Self::Open {
-                    base: base.to_path_buf(),
-                    relative,
-                }
+                Self::Open { base, relative }
             }
             CommandOutput::ReplaceSelection
             | CommandOutput::ReplaceSelectionAndKeep

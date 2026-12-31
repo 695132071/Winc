@@ -297,6 +297,7 @@ impl App {
             config.command = line;
         }
         let background = (!terminal).then(|| -> Result<_, &'static str> {
+            let directory = run_working_directory(&config, &folder);
             Ok(BackgroundCommand {
                 input: command_input(command.command.stdin, at.io_document, || {
                     at.value(ContextVariable::FilePath)
@@ -304,8 +305,14 @@ impl App {
                 destination: Destination::from_command(
                     &command.command.output,
                     (at.io_document, at.app.editor.active().map(|doc| doc.id)),
-                    (&folder, &run_working_directory(&config, &folder)),
-                    |path| Some(output_relative(&folder, substitute(path, get)?)),
+                    &directory,
+                    |path| {
+                        let path = substitute(path, get)?;
+                        let within =
+                            |base: &Path| Some((base.to_path_buf(), output_relative(base, &path)?));
+                        (within(&folder).or_else(|| within(&directory)))
+                            .or_else(|| Some((folder.clone(), path.clone())))
+                    },
                 )?,
                 mask: secrets::input_secrets(command, inputs),
                 save_run: command
@@ -901,24 +908,22 @@ fn same_host(path: &Path, folder: &Path) -> bool {
     winc_editor::host::same_host(path, folder)
 }
 
-/// 把 `output.path` 展开后位于命令目录 `folder` 之内的绝对路径换成相对于该目录、以 `/` 分隔的
-/// 路径。其他路径原样返回，由调用方拒绝。
-fn output_relative(folder: &Path, path: String) -> String {
-    let Some(base) = native_path(folder) else {
-        return path;
-    };
+/// 把 `output.path` 展开后位于目录 `folder` 之内的绝对路径 `path` 换成相对于该目录、以 `/` 分隔
+/// 的路径。不在该目录之内时返回 `None`。
+fn output_relative(folder: &Path, path: &str) -> Option<String> {
+    let base = native_path(folder)?;
     let windows = base.contains('\\');
     let base = base.trim_end_matches(['/', '\\']);
     match path.strip_prefix(base) {
         Some(rest) if rest.starts_with('/') || (windows && rest.starts_with('\\')) => {
             let rest = &rest[1..];
-            if windows {
+            Some(if windows {
                 rest.replace('\\', "/")
             } else {
                 rest.to_owned()
-            }
+            })
         }
-        _ => path,
+        _ => None,
     }
 }
 
