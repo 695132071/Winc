@@ -64,8 +64,8 @@ pub(crate) struct TextLink {
     pub url: Option<String>,
     /// 差异视图中所在的一侧（`LEFT` / `RIGHT`）；普通编辑区中为 `None`。
     pub diff_side: Option<usize>,
-    /// 是否为字符串中的名字：语言服务器确认有定义后才算链接。
-    pub quoted: bool,
+    /// 字符串中指针所指的实际字符位置，供语言服务器确认定义。
+    pub quoted_at: Option<usize>,
 }
 
 impl App {
@@ -109,7 +109,7 @@ impl App {
             to: start + link.cols.end,
             url: Some(url),
             diff_side: None,
-            quoted: false,
+            quoted_at: None,
         })
     }
 
@@ -177,7 +177,7 @@ impl App {
             to: start + range.end,
             url: None,
             diff_side: None,
-            quoted,
+            quoted_at: quoted.then_some(pos),
         })
     }
 
@@ -213,7 +213,7 @@ impl App {
             to: line_start + range.end,
             url: None,
             diff_side: Some(side),
-            quoted: false,
+            quoted_at: None,
         })
     }
 
@@ -279,7 +279,7 @@ impl App {
             to,
             url: None,
             diff_side: None,
-            quoted: false,
+            quoted_at: None,
         })
     }
 
@@ -336,14 +336,20 @@ fn navigable_range(
         let token = tokens.iter().find(|t| (t.start..t.end).contains(&col));
         token.map(|t| t.kind)
     };
-    let name = language.name_range(chars, col);
     if matches!(kind_at(col), Some(TokenKind::String | TokenKind::Escape)) {
-        let range = name
+        // 模板表达式按脚本分词，标签名允许的连字符在 `total-tax` 中是减号。
+        let language = if language.tag_indent {
+            winc_syntax::by_id("typescript").unwrap_or(language)
+        } else {
+            language
+        };
+        let range = language
+            .name_range(chars, col)
             .filter(|name| name.contains(&col))
             .or_else(|| (!chars.get(col)?.is_whitespace()).then_some(col..col + 1))?;
         return Some((range, true));
     }
-    let name = name?;
+    let name = language.name_range(chars, col)?;
     let skipped = matches!(
         kind_at(name.start),
         Some(

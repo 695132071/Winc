@@ -30,7 +30,7 @@ pub(in crate::app) const WORKSPACE_REQUEST_TIMEOUT: Duration = Duration::from_se
 pub(super) enum Lane {
     /// 定义和引用共享跳转位置。
     Navigation,
-    /// 远端按住修饰键悬停时的定义预取，不取消显式跳转。
+    /// 按住修饰键悬停时的定义预取，不取消显式跳转。
     PrefetchDefinition,
     /// 查询鼠标或光标处的说明。
     Hover,
@@ -164,7 +164,7 @@ pub(super) enum Feature {
         /// 发起请求时光标所在的名字。
         name: String,
     },
-    /// 远端按住修饰键悬停时预取定义。
+    /// 按住修饰键悬停时预取定义。
     PrefetchDefinition(super::prefetch::PrefetchKey),
     /// 查询代码框中名字的定义。
     BoxDefinition,
@@ -457,7 +457,7 @@ impl App {
             self.cancel_lsp_rename();
             self.caches.sticky_cache.clear();
             self.outline_source_changed();
-            self.clear_definition_prefetch();
+            self.lsp.prefetch.clear();
         }
     }
 
