@@ -551,7 +551,11 @@ impl App {
             hints,
             truncation: self.metrics.truncation_units(aligned),
         };
-        let units = self.caches.line_widths.max_units(doc, visible, style);
+        let units = self
+            .caches
+            .line_widths
+            .max_units(doc, visible, style)
+            .max(doc.edit_suggestion_width(style.rule));
         (self.metrics.text_x(0.0).x(units) - width + pad + cell * 8.0).max(0.0)
     }
 

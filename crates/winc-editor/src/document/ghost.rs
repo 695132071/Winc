@@ -16,10 +16,6 @@ pub struct GhostText {
     pub plugin: String,
 }
 
-pub(super) fn normalize_lf(text: &str) -> String {
-    text.replace("\r\n", "\n").replace('\r', "\n")
-}
-
 impl GhostText {
     /// 按行遍历建议文字。
     pub fn lines(&self) -> impl Iterator<Item = &str> {
@@ -47,7 +43,7 @@ impl Document {
         if revision != self.revision || at > self.text.end_pos() || text.is_empty() {
             return false;
         }
-        let text = normalize_lf(text);
+        let text = crate::normalize_newlines(text, "\n").into_owned();
         let line = self.text.line_of(at);
         // 超长行只绘制其中一段，没有显示建议的位置。
         if self.folds.is_hidden(line) || self.text.line_len(line) > winc_core::text::MAX_LINE_CHARS
@@ -61,7 +57,7 @@ impl Document {
             plugin: plugin.to_owned(),
         };
         let extra = ghost.extra_rows();
-        self.suggestion = None;
+        self.clear_edit_suggestion(None);
         self.ghost = Some(ghost);
         self.folds.set_ghost((extra > 0).then_some((line, extra)));
         self.inlay_epoch += 1;
@@ -115,8 +111,13 @@ impl Document {
             span.start == ghost.at && (1..=2 * ghost.text.len()).contains(&span.len())
         });
         if let Some(span) = inserted {
-            let text = normalize_lf(&self.text.substring(span.start, span.end));
-            if let Some(rest) = ghost.text.strip_prefix(&text).filter(|r| !r.is_empty()) {
+            let inserted = self.text.substring(span.start, span.end);
+            let text = crate::normalize_newlines(&inserted, "\n");
+            if let Some(rest) = ghost
+                .text
+                .strip_prefix(text.as_ref())
+                .filter(|r| !r.is_empty())
+            {
                 ghost.text = rest.to_owned();
                 ghost.at = span.end;
                 ghost.revision = self.revision;

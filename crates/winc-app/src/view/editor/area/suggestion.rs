@@ -85,7 +85,7 @@ impl Screen<'_> {
 
 /// 编辑建议不在可见范围内时，在文本区靠近它的一侧提示按 `Tab` 前往。
 pub(super) fn draw_away_hint(app: &App, frame: &mut Frame<'_>) {
-    if app.focus != Focus::Editor || app.panes.drawing_background {
+    if app.panes.drawing_background {
         return;
     }
     let Some((line, above)) = app.edit_suggestion_away() else {

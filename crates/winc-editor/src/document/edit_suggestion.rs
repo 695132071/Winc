@@ -43,6 +43,8 @@ pub struct EditSuggestion {
     revision: u64,
     /// 各行断行所依据的宽度与列宽规则，没有自动换行时为 `None`。
     wrap: Option<(usize, CellRule)>,
+    /// 不换行时按当前列宽规则测得的最长预览行宽度。
+    width: Option<(CellRule, usize)>,
 }
 
 impl EditSuggestion {
@@ -51,9 +53,16 @@ impl EditSuggestion {
         self.lines.iter().map(|line| line.breaks.rows()).sum()
     }
 
-    /// 预览中的第一行。
-    pub fn first_line(&self) -> usize {
-        self.old.start.min(self.anchor)
+    /// 预览依附的正文行，纯插入时只包含新增行的锚点。
+    pub fn source_lines(&self) -> Range<usize> {
+        self.old.start.min(self.anchor)..self.anchor + 1
+    }
+
+    /// 新增内容的起始显示行。纯删除或锚点折叠时定位到原文。
+    pub fn preview_row(&self, doc: &Document) -> usize {
+        doc.folds()
+            .ghost_rows()
+            .map_or_else(|| doc.row_of(self.source_lines().start), |rows| rows.start)
     }
 
     fn fit(&mut self, wrap: Option<(usize, CellRule)>) {
@@ -85,7 +94,7 @@ fn split_lines(
 }
 
 impl Document {
-    /// 设置把 `range` 替换为 `text` 的编辑建议，并取代已有的编辑建议和幽灵文本。返回是否设置
+    /// 设置把 `range` 替换为 `text` 的编辑建议，`text` 的换行应统一为 LF。返回是否设置
     /// 成功：文档版本不是 `revision`、范围无效、文字没有变化、有超长行、文档按列对齐显示或属于
     /// 大文件时不设置。
     pub fn set_edit_suggestion(
@@ -93,7 +102,7 @@ impl Document {
         plugin: &str,
         revision: u64,
         range: Range<usize>,
-        text: &str,
+        text: String,
     ) -> bool {
         let source = &self.text;
         if revision != self.revision
@@ -108,7 +117,6 @@ impl Document {
         if (first..=last).any(|line| source.line_len(line) > MAX_LINE_CHARS) {
             return false;
         }
-        let text = ghost::normalize_lf(text);
         let line_text = |line: usize| {
             let start = source.line_start(line);
             source.substring(start, start + source.line_len(line))
@@ -173,6 +181,7 @@ impl Document {
                 .collect(),
             revision,
             wrap: None,
+            width: None,
         };
         self.clear_ghost_text(None);
         self.suggestion = Some(Box::new(suggestion));
@@ -187,9 +196,39 @@ impl Document {
             && (force || suggestion.wrap != wrap)
         {
             suggestion.fit(wrap);
-            let rows = suggestion.rows();
-            self.folds.set_ghost(Some((suggestion.anchor, rows)));
+            let rows = (suggestion.anchor, suggestion.rows());
+            self.set_suggested_rows(Some(rows));
         }
+    }
+
+    /// 更新预览所占的虚拟行。变化在视口上方时，保持屏幕顶部的正文不动。
+    fn set_suggested_rows(&mut self, rows: Option<(usize, usize)>) {
+        let top = self.top();
+        self.folds.set_ghost(rows);
+        self.restore_top(top);
+    }
+
+    /// 未折叠的编辑建议在不换行时占用的最大宽度，按定点单位计。
+    pub fn edit_suggestion_width(&mut self, rule: CellRule) -> usize {
+        let Some(shown) = self.suggestion.as_mut() else {
+            return 0;
+        };
+        if self.folds.ghost_rows().is_none() {
+            return 0;
+        }
+        if let Some((last, width)) = shown.width
+            && last == rule
+        {
+            return width;
+        }
+        let width = shown
+            .lines
+            .iter()
+            .map(|line| winc_core::text::text_units(line.chars.iter().copied(), 0, rule))
+            .max()
+            .unwrap_or(0);
+        shown.width = Some((rule, width));
+        width
     }
 
     /// 使编辑建议占据的显示行与当前的自动换行设置一致。
@@ -201,7 +240,7 @@ impl Document {
     pub fn clear_edit_suggestion(&mut self, plugin: Option<&str>) -> Option<EditSuggestion> {
         let suggestion =
             (self.suggestion).take_if(|each| plugin.is_none_or(|name| each.plugin == name))?;
-        self.folds.set_ghost(None);
+        self.set_suggested_rows(None);
         Some(*suggestion)
     }
 
@@ -223,7 +262,7 @@ impl Document {
     /// 文本变化后收回编辑建议占据的显示行。
     pub(crate) fn drop_suggested_rows(&mut self) {
         if self.suggestion.is_some() {
-            self.folds.set_ghost(None);
+            self.set_suggested_rows(None);
         }
     }
 

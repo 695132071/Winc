@@ -4,7 +4,7 @@
 use winc_editor::Document;
 
 use super::editor::offset;
-use super::ghost::{Suggestion, check_size, line_col};
+use super::ghost::{Suggestion, check_size, line_col, suggestion_text};
 use super::messages::{self, Inbound, Position, Reason};
 use super::*;
 
@@ -39,8 +39,7 @@ pub(super) fn set_edit_suggestion(params: &Json) -> Result<Inbound, Reason> {
             let start = messages::position(range.get("start")).ok_or_else(|| bad("range.start"))?;
             let end = messages::position(range.get("end")).ok_or_else(|| bad("range.end"))?;
             let text = (params.get("text").and_then(Json::as_str)).ok_or_else(|| bad("text"))?;
-            check_size(text.len(), text.split('\n').count())?;
-            Some((start, end, text.to_owned()))
+            Some((start, end, suggestion_text(text)?))
         }
     };
     Ok(Inbound::Suggest(Suggestion::Edit(EditUpdate {
@@ -60,6 +59,7 @@ impl App {
         };
         let Some((start, end, text)) = update.edit else {
             if doc.clear_edit_suggestion(Some(plugin)).is_some() {
+                self.clamp_scroll();
                 self.request_redraw();
             }
             return;
@@ -68,11 +68,12 @@ impl App {
             return;
         };
         let lines = end.line.saturating_sub(start.line) + 1;
-        if let Err(reason) = check_size(to.saturating_sub(from), lines) {
+        if let Err(reason) = check_size(doc.text().byte_len(from, to) as usize, lines) {
             self.code_log(plugin, &reason.text());
             return;
         }
-        if doc.set_edit_suggestion(plugin, update.revision, from..to, &text) {
+        if doc.set_edit_suggestion(plugin, update.revision, from..to, text) {
+            self.clamp_scroll();
             self.request_redraw();
             self.suggestion_replaced(id, replaced);
         }
@@ -90,68 +91,42 @@ impl App {
 
     /// 当前文档的编辑建议不在可见范围内时，返回修改起点的行号（从 0 起）和它是否在上方。
     pub(crate) fn edit_suggestion_away(&self) -> Option<(usize, bool)> {
-        if !self.edit_suggestion_usable() {
+        if !self.edit_suggestion_usable() || !self.suggestion_keys_active() {
             return None;
         }
         let doc = self.editor.active()?;
         let shown = doc.edit_suggestion()?;
-        let line = shown.first_line();
-        let mut row = doc.row_of(line);
-        if shown.old.is_empty() {
-            row += doc.rows_of(line).saturating_sub(shown.rows());
-        }
-        let row = row as f64;
+        // 替换和插入以新增内容为准。仅有删除时预览就在原文上。
+        let folds = doc.folds();
+        let hidden = !folds.is_empty() && shown.source_lines().any(|line| folds.is_hidden(line));
+        let row = shown.preview_row(doc) as f64;
         let bottom = doc.scroll_line + self.visible_lines() as f64;
         let above = row < doc.scroll_line.floor();
         let start = doc.text().line_of(shown.range.start);
-        (above || row >= bottom || doc.folds().is_hidden(line)).then_some((start, above))
+        (hidden || above || row >= bottom).then_some((start, above))
     }
 
-    /// 接受编辑建议，作为一个撤销单元写入文档。建议不在可见范围内时只把光标移到该处。
-    pub(super) fn accept_edit_suggestion(&mut self) -> bool {
-        let away = self.edit_suggestion_away().is_some();
+    /// 离屏或被折叠时，第一次 Tab 展开并定位预览，保留原文和建议。
+    pub(super) fn reveal_edit_suggestion(&mut self) -> bool {
+        let Some((line, _)) = self.edit_suggestion_away() else {
+            return false;
+        };
         let Some(doc) = self.editor.active_mut() else {
             return false;
         };
         let Some(shown) = doc.edit_suggestion() else {
             return false;
         };
-        let start = shown.range.start;
-        let position = line_col(doc.text(), start);
-        if away {
-            self.jump_to(position.0 - 1, position.1 - 1, 0);
-            return true;
+        let col = shown.range.start - doc.text().line_start(line);
+        let lines = shown.source_lines();
+        doc.reveal_lines(lines);
+        // 多行纯插入的光标在新增内容之后。先定位光标，再让预览本身进入视口。
+        self.jump_to(line, col, 0);
+        if let Some(doc) = self.editor.active()
+            && let Some(shown) = doc.edit_suggestion()
+        {
+            self.scroll_to_row(shown.preview_row(doc), 1.0 / 3.0, true);
         }
-        let Some(edit) = doc.clear_edit_suggestion(None) else {
-            return false;
-        };
-        let id = doc.id;
-        let ending = doc.line_ending.as_str();
-        let text = winc_editor::normalize_newlines(&edit.text, ending).into_owned();
-        let after = Selection::point(start + text.chars().count());
-        if !doc.replace_text_range(edit.range, text, after) {
-            return false;
-        }
-        self.relayout();
-        self.ensure_caret_visible();
-        self.reset_blink();
-        self.request_redraw();
-        let method = "winc/editSuggestionAccepted";
-        self.ghost_notify(&edit.plugin, method, id, position, None);
-        true
-    }
-
-    /// 取消当前文档的编辑建议并通知插件。
-    pub(super) fn dismiss_edit_suggestion(&mut self) -> bool {
-        let Some(doc) = self.editor.active_mut() else {
-            return false;
-        };
-        let Some(edit) = doc.clear_edit_suggestion(None) else {
-            return false;
-        };
-        let (id, position) = (doc.id, line_col(doc.text(), edit.range.start));
-        self.request_redraw();
-        self.ghost_notify(&edit.plugin, DISMISSED, id, position, Some("escape"));
         true
     }
 
@@ -182,6 +157,7 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use winit::keyboard::{Key, NamedKey};
 
     #[test]
     fn edit_suggestion_jumps_then_accepts_as_one_edit() {
@@ -193,21 +169,63 @@ mod tests {
         app.editor
             .insert_document(Document::from_text(DocumentId(1), &text));
         app.focus = Focus::Editor;
+        app.layout.text.h = app.fonts.line_height * 20.0;
         let set = r#"{"method":"winc/setEditSuggestion","params":{"document":1,"revision":0,"range":{"start":{"line":400,"column":1},"end":{"line":401,"column":5}},"text":"a\nb\nc"}}"#;
         app.code_message("acme.a", set);
         assert!(app.edit_suggestion_away().is_some());
 
-        assert!(app.accept_edit_suggestion());
+        assert!(app.ghost_key(&Key::Named(NamedKey::Tab)));
         let doc = app.editor.active().unwrap();
         assert_eq!((doc.revision, doc.selection.head), (0, 399 * 5));
         assert!(app.edit_suggestion_away().is_none());
 
-        assert!(app.accept_edit_suggestion());
+        assert!(app.ghost_key(&Key::Named(NamedKey::Tab)));
         assert_eq!(app.editor.active().unwrap().text().line_count(), 502);
         app.run(winc_editor::Command::Undo);
         let doc = app.editor.active().unwrap();
         assert_eq!(doc.text().rope().unwrap().to_string(), text);
         let sent = app.code_fake_sent("acme.a");
         assert!((sent.iter()).any(|m| m.contains("winc/editSuggestionAccepted")));
+    }
+
+    #[test]
+    fn tab_reveals_hidden_replacements_and_tall_insertions_before_writing() {
+        let text = "line\n".repeat(500);
+        let tab = Key::Named(NamedKey::Tab);
+        for (range, replacement) in [
+            (0..9, "header\nbody".to_owned()),
+            (1000..1000, "added\n".repeat(30)),
+        ] {
+            let mut app = App::for_test(Editor::default(), Config::default());
+            app.layout.text.h = app.fonts.line_height * 20.0;
+            let mut doc = Document::from_text(DocumentId(1), &text);
+            if !range.is_empty() {
+                doc.fold_lines(0, 1);
+            }
+            let expected = format!(
+                "{}{}{}",
+                &text[..range.start],
+                replacement,
+                &text[range.end..]
+            );
+            assert!(doc.set_edit_suggestion("fixture", doc.revision, range, replacement));
+            app.editor.insert_document(doc);
+            assert!(app.ghost_key(&tab));
+            let doc = app.editor.active().unwrap();
+            assert_eq!(doc.revision, 0);
+            let first = doc.folds().ghost_rows().unwrap().start as f64;
+            assert!(first >= doc.scroll_line && first < doc.scroll_line + 20.0);
+            assert!(app.ghost_key(&tab));
+            assert_eq!(
+                app.editor
+                    .active()
+                    .unwrap()
+                    .text()
+                    .rope()
+                    .unwrap()
+                    .to_string(),
+                expected
+            );
+        }
     }
 }

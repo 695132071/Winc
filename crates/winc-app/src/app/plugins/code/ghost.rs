@@ -1,6 +1,8 @@
 //! 代码插件的行内补全建议（幽灵文本）：插件用 `winc/setGhostText` 设置或清除建议，编辑器接受
 //! 或取消后通知插件。
 
+use winit::keyboard::{Key, NamedKey};
+
 use super::editor::{offset, text_document};
 use super::messages::{self, Inbound, Position, Reason};
 use super::*;
@@ -38,7 +40,14 @@ pub(super) enum Suggestion {
     Edit(super::edit_suggestion::EditUpdate),
 }
 
-/// 检查建议的字节数 `length` 与行数 `lines` 是否在上限之内。
+/// 按消息中的字节数和实际显示的逻辑行数检查建议，返回统一换行后的文字。
+pub(super) fn suggestion_text(text: &str) -> Result<String, Reason> {
+    let normalized = winc_editor::normalize_newlines(text, "\n");
+    check_size(text.len(), normalized.split('\n').count())?;
+    Ok(normalized.into_owned())
+}
+
+/// 检查建议的字节数与逻辑行数。
 pub(super) fn check_size(length: usize, lines: usize) -> Result<(), Reason> {
     if length > MAX_GHOST_BYTES {
         let limit = MAX_GHOST_BYTES;
@@ -65,10 +74,7 @@ pub(super) fn set_ghost_text(params: &Json) -> Result<Inbound, Reason> {
     let position = messages::position(params.get("position")).ok_or_else(|| bad("position"))?;
     let text = match params.get("text") {
         None | Some(Json::Null) => String::new(),
-        Some(Json::String(text)) => {
-            check_size(text.len(), text.split('\n').count())?;
-            text.clone()
-        }
+        Some(Json::String(text)) => suggestion_text(text)?,
         Some(_) => return Err(bad("text")),
     };
     Ok(Inbound::Suggest(Suggestion::Ghost(GhostUpdate {
@@ -164,105 +170,88 @@ impl App {
         }
     }
 
-    /// 接受当前可见的幽灵文本，作为一个撤销单元插入文档并移动光标到建议末尾。
-    pub(super) fn accept_ghost_text(&mut self) -> bool {
-        if self.focus != Focus::Editor || !self.ime.preedit.is_empty() {
+    /// 建议可以接管正文的按键。分栏预览与正文共用编辑区焦点，按键只应交给当前一侧。
+    pub(super) fn suggestion_keys_active(&self) -> bool {
+        let list = &self.preview.markdown.suggest;
+        self.editor_focused()
+            && !self.preview_has_focus()
+            && !self.markdown_focused()
+            && !self.table_focused()
+            && !self.ime_awaiting_commit()
+            && self.input.pending_chord.is_none()
+            && !self.bars.find.open
+            && self.git.changes.popup.is_none()
+            && !self.modal_open()
+            && self.snippet.is_none()
+            && (list.at.is_none() || list.hits.is_empty())
+            && (self.vim_typing() || self.vim_normal_idle())
+    }
+
+    /// 用 Tab 接受建议，用 Esc 取消。Vim 普通模式只处理编辑建议，取消后仍把 Esc 交给 Vim。
+    pub(crate) fn ghost_key(&mut self, key: &Key) -> bool {
+        let accept = match key {
+            Key::Named(NamedKey::Tab) => true,
+            Key::Named(NamedKey::Escape) => false,
+            _ => return false,
+        };
+        if !self.pointer.modifiers.is_empty() || !self.suggestion_keys_active() {
             return false;
         }
-        let Some(doc) = self.editor.active() else {
+        let edit = self.edit_suggestion_usable();
+        if edit && accept && self.reveal_edit_suggestion() {
+            return true;
+        }
+        if !edit && !self.vim_typing() {
             return false;
-        };
-        let Some(ghost) = doc.ghost().cloned() else {
-            return false;
-        };
-        let id = doc.id;
-        let position = line_col(doc.text(), ghost.at);
-        let ending = doc.line_ending.as_str();
-        let text = winc_editor::normalize_newlines(&ghost.text, ending).into_owned();
-        let inserted = text.chars().count();
+        }
         let Some(doc) = self.editor.active_mut() else {
             return false;
         };
-        doc.clear_ghost_text(None);
-        if !doc.replace_text_range(
-            ghost.at..ghost.at,
-            text,
-            Selection::point(ghost.at + inserted),
-        ) {
+        // 幽灵文本相当于范围为空的替换，两种建议共用编辑事务与通知。
+        let (plugin, range, text, accepted, dismissed) = if edit {
+            let Some(edit) = doc.clear_edit_suggestion(None) else {
+                return false;
+            };
+            (
+                edit.plugin,
+                edit.range,
+                edit.text,
+                "winc/editSuggestionAccepted",
+                super::edit_suggestion::DISMISSED,
+            )
+        } else {
+            if doc.ghost().is_none() {
+                return false;
+            }
+            let Some(ghost) = doc.clear_ghost_text(None) else {
+                return false;
+            };
+            (
+                ghost.plugin,
+                ghost.at..ghost.at,
+                ghost.text,
+                "winc/ghostTextAccepted",
+                DISMISSED,
+            )
+        };
+        let (id, position) = (doc.id, line_col(doc.text(), range.start));
+        if !accept {
+            self.clamp_scroll();
+            self.request_redraw();
+            self.ghost_notify(&plugin, dismissed, id, position, Some("escape"));
+            return self.vim.is_none();
+        }
+        let text = winc_editor::normalize_newlines(&text, doc.line_ending.as_str()).into_owned();
+        let after = Selection::point(range.start + text.chars().count());
+        if !doc.replace_text_range(range, text, after) {
             return false;
         }
         self.relayout();
         self.ensure_caret_visible();
         self.reset_blink();
         self.request_redraw();
-        self.ghost_notify(&ghost.plugin, "winc/ghostTextAccepted", id, position, None);
+        self.ghost_notify(&plugin, accepted, id, position, None);
         true
-    }
-
-    /// 清除当前文档的幽灵文本并通知插件。`reason` 是取消的原因。
-    pub(super) fn dismiss_ghost_text(&mut self, reason: &str) -> bool {
-        let Some(doc) = self.editor.active() else {
-            return false;
-        };
-        let Some(ghost) = doc.ghost().cloned() else {
-            return false;
-        };
-        let id = doc.id;
-        let position = line_col(doc.text(), ghost.at);
-        let Some(doc) = self.editor.document_mut(id) else {
-            return false;
-        };
-        doc.clear_ghost_text(None);
-        self.request_redraw();
-        self.ghost_notify(&ghost.plugin, DISMISSED, id, position, Some(reason));
-        true
-    }
-
-    /// 处理幽灵文本或编辑建议可见时的 `Tab` 接受与 `Esc` 取消，其余按键返回 `false`。Vim 模式中
-    /// `Esc` 取消之后仍交给 Vim 层，离开插入模式。
-    pub(crate) fn ghost_key(&mut self, key: &winit::keyboard::Key) -> bool {
-        if self.focus != Focus::Editor
-            || !(self.vim_typing() || self.vim_normal() && self.edit_suggestion_usable())
-            || !self.ime.preedit.is_empty()
-            || self.bars.find.open
-            || self.git.changes.popup.is_some()
-            || self.popup().is_some()
-        {
-            return false;
-        }
-        let modifiers = self.pointer.modifiers;
-        if modifiers.shift_key()
-            || modifiers.control_key()
-            || modifiers.alt_key()
-            || modifiers.super_key()
-        {
-            return false;
-        }
-        if self.edit_suggestion_usable() {
-            return match key {
-                winit::keyboard::Key::Named(winit::keyboard::NamedKey::Tab) => {
-                    self.accept_edit_suggestion()
-                }
-                winit::keyboard::Key::Named(winit::keyboard::NamedKey::Escape) => {
-                    self.dismiss_edit_suggestion() && self.vim.is_none()
-                }
-                _ => false,
-            };
-        }
-        let visible = self
-            .editor
-            .active()
-            .is_some_and(|doc| doc.ghost().is_some());
-        if !visible {
-            return false;
-        }
-        match key {
-            winit::keyboard::Key::Named(winit::keyboard::NamedKey::Tab) => self.accept_ghost_text(),
-            winit::keyboard::Key::Named(winit::keyboard::NamedKey::Escape) => {
-                self.dismiss_ghost_text("escape") && self.vim.is_none()
-            }
-            _ => false,
-        }
     }
 
     /// 去掉插件 `plugin`（`None` 为全部）留在文档中的幽灵文本和编辑建议，不通知插件。
@@ -270,22 +259,17 @@ impl App {
         let mut changed = false;
         for doc in &mut self.editor.documents {
             changed |= doc.clear_edit_suggestion(plugin).is_some();
-            let belongs = doc
-                .stored_ghost()
-                .is_some_and(|ghost| plugin.is_none_or(|name| ghost.plugin == name));
-            if belongs && doc.clear_ghost_text(plugin).is_some() {
-                changed = true;
-            }
+            changed |= doc.clear_ghost_text(plugin).is_some();
         }
         if changed {
+            self.clamp_scroll();
             self.request_redraw();
         }
     }
 
     /// 在绘制前和按键处理后清除已失效的幽灵文本和编辑建议并通知插件。
     pub(crate) fn sweep_ghost_text(&mut self) {
-        let focused =
-            self.focus == Focus::Editor && self.window.focused && self.ime.preedit.is_empty();
+        let focused = self.editor_focused() && self.ime.preedit.is_empty();
         let active = self.editor.active().map(|doc| doc.id);
         self.sweep_edit_suggestions();
         let mut cleared = Vec::new();
@@ -367,7 +351,7 @@ mod tests {
         app.code_message("acme.a", SET);
         assert!(app.editor.active().unwrap().ghost().is_some());
         assert_eq!(app.editor.active().unwrap().rows_of(0), 2);
-        assert!(app.accept_ghost_text());
+        assert!(app.ghost_key(&Key::Named(NamedKey::Tab)));
         let doc = app.editor.active().unwrap();
         assert_eq!(
             doc.text().rope().unwrap().to_string(),
