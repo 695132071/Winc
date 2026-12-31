@@ -53,10 +53,8 @@ impl App {
     ) -> Option<FieldValue> {
         match content {
             Content::Drop(items) => {
-                if !items.is_empty() {
-                    let id = id.to_owned();
-                    deliver(self, PageEvent::Drop { id, items });
-                }
+                let id = id.to_owned();
+                deliver(self, PageEvent::Drop { id, items });
             }
             Content::Paste(paste) => {
                 if paste.large {
@@ -221,11 +219,13 @@ impl App {
         } else {
             self.clipboard_text()
         };
-        self.prepare_page_files(plugin, doc, id, true, fallback.as_deref(), move || {
-            let mut paste = Paste::default();
-            paste.collect(&files, image);
-            Content::Paste(paste)
-        });
+        if let Some(send) = self.prepare_page_files(plugin, doc, id, true, fallback.as_deref()) {
+            winc_editor::background::spawn(move || {
+                let mut paste = Paste::default();
+                paste.collect(&files, image);
+                send(Content::Paste(paste));
+            });
+        }
         true
     }
 
@@ -290,8 +290,16 @@ impl App {
             return;
         }
         paths.truncate(user_files::MAX_CANDIDATES);
-        self.prepare_page_files(plugin, doc, id, false, None, move || {
-            Content::Drop(Dropped::sort(&paths))
-        });
+        let Some(send) = self.prepare_page_files(plugin, doc, id, false, None) else {
+            return;
+        };
+        let remote = paths.iter().any(|path| winc_backend::is_remote(path));
+        let collect = move || send(Content::Drop(Dropped::sort(&paths)));
+        if remote {
+            // 等待远端主机应答时不占用本机的文件读写线程。
+            winc_editor::background::spawn_blocking(collect);
+        } else {
+            winc_editor::background::spawn(collect);
+        }
     }
 }

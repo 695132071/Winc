@@ -15,6 +15,7 @@ use crate::app::plugins::background::{
     BackgroundCommand, Destination, PluginCommandFinished, StartedRun, command_input,
 };
 use crate::app::plugins::hidden::Need;
+use crate::app::plugins::inputs::paths::native_path;
 use crate::app::plugins::logs::LiveOutput;
 use crate::app::plugins::problems::PluginProblemRun;
 use crate::app::plugins::save_commands::SaveRunKey;
@@ -305,14 +306,8 @@ impl App {
                 destination: Destination::from_command(
                     &command.command.output,
                     (at.io_document, at.app.editor.active().map(|doc| doc.id)),
-                    &directory,
-                    |path| {
-                        let path = substitute(path, get)?;
-                        let within =
-                            |base: &Path| Some((base.to_path_buf(), output_relative(base, &path)?));
-                        (within(&folder).or_else(|| within(&directory)))
-                            .or_else(|| Some((folder.clone(), path.clone())))
-                    },
+                    (&folder, directory),
+                    |path| substitute(path, get),
                 )?,
                 mask: secrets::input_secrets(command, inputs),
                 save_run: command
@@ -906,35 +901,6 @@ fn on_this_machine(folder: &Path) -> bool {
 
 fn same_host(path: &Path, folder: &Path) -> bool {
     winc_editor::host::same_host(path, folder)
-}
-
-/// 把 `output.path` 展开后位于目录 `folder` 之内的绝对路径 `path` 换成相对于该目录、以 `/` 分隔
-/// 的路径。不在该目录之内时返回 `None`。
-fn output_relative(folder: &Path, path: &str) -> Option<String> {
-    let base = native_path(folder)?;
-    let windows = base.contains('\\');
-    let base = base.trim_end_matches(['/', '\\']);
-    match path.strip_prefix(base) {
-        Some(rest) if rest.starts_with('/') || (windows && rest.starts_with('\\')) => {
-            let rest = &rest[1..];
-            Some(if windows {
-                rest.replace('\\', "/")
-            } else {
-                rest.to_owned()
-            })
-        }
-        _ => None,
-    }
-}
-
-fn native_path(path: &Path) -> Option<String> {
-    if let Some(at) = winc_backend::locate(path) {
-        if winc_backend::remote::host(&at.target).is_some_and(|host| host.is_windows()) {
-            return winc_backend::host_path::windows_text(&at.path);
-        }
-        return String::from_utf8(at.path).ok();
-    }
-    path.to_str().map(str::to_owned)
 }
 
 /// 后台运行插件命令的本机 shell：不随用户的登录 shell 和终端设置变化，插件按 POSIX shell
