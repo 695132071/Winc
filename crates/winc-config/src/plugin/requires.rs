@@ -57,30 +57,29 @@ impl Wanted {
 }
 
 impl Requirement {
-    /// 返回在系统 `platform` 的主机上要查找的对象。`value` 返回设置的当前值，只对引用设置的项
-    /// 调用。设置为空或 `program` 是对象时查找 [`Requirement::unset`]，没有时无需查找，返回
-    /// `None`。
+    /// 返回主机上要查找的对象。只对引用设置的项调用 `value`，没有对应程序时无需查找。
     pub fn wanted<'a>(
         &self,
         value: impl FnOnce(&str) -> Option<&'a str>,
         platform: Option<Platform>,
     ) -> Option<Wanted> {
+        let default = self.unset(platform);
         match &self.setting {
-            None if self.fallback.is_some() => {
-                Some(Wanted::Program(self.unset(platform)?.to_owned()))
-            }
-            None => Some(Wanted::Program(self.program.clone())),
-            Some(key) => setting_program(value(key).unwrap_or_default(), self.unset(platform)),
+            Some(key) => setting_program(value(key).unwrap_or_default(), default),
+            None => Some(Wanted::Program(default?.to_owned())),
         }
     }
 
-    /// 返回没有设置的值时在系统 `platform` 上查找的程序或路径：`fallback` 在该系统上的值，
-    /// 没有时为设置的 `discover.auto` 在该系统上的值。
+    /// 未指定设置值时使用的程序名或路径。普通程序名适用于所有系统，按系统声明的程序名
+    /// 只匹配该系统或 `default`。引用设置时依次取 `fallback` 和 `discover.auto`。
     pub fn unset(&self, platform: Option<Platform>) -> Option<&str> {
-        let auto = || self.auto.as_ref()?.on(platform);
-        (self.fallback.as_ref())
-            .and_then(|fallback| fallback.on(platform))
-            .or_else(auto)
+        if self.setting.is_none() && self.fallback.is_none() {
+            return Some(&self.program);
+        }
+        self.fallback
+            .as_ref()
+            .and_then(|program| program.on(platform))
+            .or_else(|| self.auto.as_ref()?.on(platform))
     }
 }
 
@@ -171,45 +170,42 @@ fn parse(item: &Json, settings: &[Setting]) -> Result<Requirement, Issue> {
         return Err(issue);
     }
     let at = |reason: Reason, key: &str| Issue::from(reason).at(key);
-    let mut systems = None;
-    let program = match item.get("program") {
+    let (program, setting, systems) = match item.get("program") {
         None => return Err(Reason::Missing("program").into()),
         Some(Json::String(text)) if text.is_empty() => return Err(at(Reason::Empty, "program")),
-        Some(Json::String(text)) => text.clone(),
+        Some(Json::String(text)) if text.contains("${") => {
+            let key = text
+                .strip_prefix("${setting:")
+                .and_then(|rest| rest.strip_suffix('}'))
+                .filter(|key| valid_key(key))
+                .ok_or_else(|| at(Reason::ProgramReference(text.clone()), "program"))?;
+            let setting = settings
+                .iter()
+                .find(|setting| setting.key == key)
+                .ok_or_else(|| at(Reason::UnknownSetting(key.to_owned()), "program"))?;
+            if !names_programs(setting) {
+                return Err(at(Reason::ProgramSetting(key.to_owned()), "program"));
+            }
+            (text.clone(), Some(setting), None)
+        }
+        Some(Json::String(text)) => {
+            if !permissions::valid_name(text) {
+                return Err(at(Reason::BadProgram(text.clone()), "program"));
+            }
+            (text.clone(), None, None)
+        }
         Some(value) => {
             let listed = SystemText::parse(value, permissions::valid_name, Reason::BadProgram)
                 .map_err(|issue| issue.at("program"))?;
-            systems = Some(listed);
-            value.compact()
+            (value.compact(), None, Some(listed))
         }
-    };
-    let setting = if systems.is_some() {
-        None
-    } else if program.contains("${") {
-        let key = program
-            .strip_prefix("${setting:")
-            .and_then(|rest| rest.strip_suffix('}'))
-            .filter(|key| valid_key(key))
-            .ok_or_else(|| at(Reason::ProgramReference(program.clone()), "program"))?;
-        let declared = (settings.iter().find(|setting| setting.key == key))
-            .ok_or_else(|| at(Reason::UnknownSetting(key.to_owned()), "program"))?;
-        if !names_programs(declared) {
-            return Err(at(Reason::ProgramSetting(key.to_owned()), "program"));
-        }
-        Some(key.to_owned())
-    } else if permissions::valid_name(&program) {
-        None
-    } else {
-        return Err(at(Reason::BadProgram(program), "program"));
     };
     let fallback = item.get("fallback").map(|value| {
         SystemText::parse(value, permissions::valid_name, Reason::BadProgram)
             .map_err(|issue| issue.at("fallback"))
     });
     let fallback = fallback.transpose()?;
-    let auto = (setting.as_ref())
-        .and_then(|key| settings.iter().find(|declared| declared.key == *key))
-        .and_then(|declared| declared.discover.as_ref()?.auto.clone());
+    let auto = setting.and_then(|setting| setting.discover.as_ref()?.auto.clone());
     if fallback.is_some() && setting.is_none() {
         return Err(Issue::from(Reason::FallbackNeedsSetting)
             .at("fallback")
@@ -232,7 +228,7 @@ fn parse(item: &Json, settings: &[Setting]) -> Result<Requirement, Issue> {
         .transpose()?;
     Ok(Requirement {
         program,
-        setting,
+        setting: setting.map(|s| s.key.clone()),
         fallback: fallback.or(systems),
         auto,
         message,
