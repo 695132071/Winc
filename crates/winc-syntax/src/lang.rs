@@ -472,7 +472,7 @@ impl FileAssociations {
         &EMPTY
     }
 
-    /// 记录该窗口提供词法规则的插件语言。
+    /// 记录由插件提供词法规则的语言，其中可以有内置语言。
     pub fn set_runtime(
         &mut self,
         registry: LanguageRegistry,
@@ -569,7 +569,12 @@ impl FileAssociations {
 
     /// 是否没有额外的语言或文件类型。
     pub fn is_empty(&self) -> bool {
-        self.files.is_empty() && self.languages.is_empty()
+        self.files.is_empty()
+            && self.languages.is_empty()
+            && self
+                .runtime
+                .as_ref()
+                .is_none_or(|runtime| runtime.ids.is_empty())
     }
 
     /// 登记一种文件类型。已有对应语言时保留原值并返回否。

@@ -66,7 +66,7 @@ impl Document {
             return true;
         }
         let previous = self.highlighter.language();
-        if self.language_chosen && !previous.has_highlighting() && previous.id != "text" {
+        if self.language_chosen && previous.id != "text" {
             match associations.and_then(|types| types.by_id(previous.id)) {
                 Some(language) => {
                     if !self.matches_language(language, associations) {
@@ -74,6 +74,7 @@ impl Document {
                         return true;
                     }
                 }
+                None if previous.has_highlighting() => {}
                 None => {
                     self.language_chosen = false;
                     if self.path.is_none() {
@@ -128,10 +129,9 @@ impl Document {
         associations: Option<&FileAssociations>,
     ) -> bool {
         std::ptr::eq(language, self.highlighter.language())
-            && (language.has_highlighting()
-                || self
-                    .highlighter
-                    .uses_runtime(associations.and_then(|types| types.registry(language))))
+            && self
+                .highlighter
+                .uses_runtime(associations.and_then(|types| types.registry(language)))
     }
 }
 

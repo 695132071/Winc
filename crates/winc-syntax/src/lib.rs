@@ -114,7 +114,11 @@ impl Highlighter {
             return false;
         }
         let (source, pending) = runtime.registry.select(&runtime.id);
-        self.cache = source.map(|source| Box::new(limn_cache::Cache::with_runtime(source)));
+        // 内置语言改用的规则尚在编译或无法编译时，沿用内置的规则。
+        self.cache = match source {
+            Some(source) => Some(Box::new(limn_cache::Cache::with_runtime(source))),
+            None => self.rules.limn.map(|_| Box::default()),
+        };
         runtime.generation = Some(generation);
         runtime.pending = pending;
         true
@@ -147,9 +151,13 @@ impl Highlighter {
         self.key
     }
 
-    /// 检查词法缓存是否已使用指定的运行时注册表。
+    /// 检查词法缓存是否已使用指定的运行时注册表。使用内嵌规则的语言视为没有指定。
     pub fn uses_runtime(&self, registry: Option<&LanguageRegistry>) -> bool {
-        self.runtime.as_ref().map(|runtime| &runtime.registry) == registry
+        self.runtime
+            .as_ref()
+            .map(|runtime| &runtime.registry)
+            .filter(|&registry| registry != runtime::builtin())
+            == registry
     }
 
     /// 返回影响词法范围的运行时定义版本。
