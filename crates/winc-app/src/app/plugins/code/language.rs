@@ -42,6 +42,11 @@ pub(super) enum LanguageRequest {
         /// 文档在本窗口中的标识。
         document: u64,
     },
+    /// 重新启动文档关联且正在运行的服务器。
+    Restart {
+        /// 文档在本窗口中的标识。
+        document: u64,
+    },
     /// 读取文档的符号。
     Symbols {
         /// 文档在本窗口中的标识。
@@ -69,6 +74,7 @@ impl LanguageRequest {
     pub(super) fn document(&self) -> u64 {
         match self {
             Self::Servers { document }
+            | Self::Restart { document }
             | Self::Symbols { document, .. }
             | Self::Forward { document, .. } => *document,
         }
@@ -133,6 +139,15 @@ pub(super) fn servers(params: &Json) -> Result<Request, Reason> {
         field: "document",
     })?;
     Ok(Request::Language(LanguageRequest::Servers { document }))
+}
+
+/// 读取 `winc/restartLanguageServer` 的参数。
+pub(super) fn restart(params: &Json) -> Result<Request, Reason> {
+    let document = integer(params.get("document"), 0.0, MAX_INTEGER).ok_or(Reason::BadParams {
+        method: "winc/restartLanguageServer",
+        field: "document",
+    })?;
+    Ok(Request::Language(LanguageRequest::Restart { document }))
 }
 
 /// 读取 `winc/lspRequest` 的参数。
@@ -205,8 +220,8 @@ impl Calls {
 }
 
 impl App {
-    /// 应答插件 `plugin` 的 `winc/lspServers` 和 `winc/getSymbols`，或把 `winc/lspRequest` 交给
-    /// 服务器。服务器的应答稍后经 [`App::code_language_answer`] 交还。
+    /// 应答插件 `plugin` 的 `winc/lspServers`、`winc/restartLanguageServer` 和 `winc/getSymbols`，
+    /// 或把 `winc/lspRequest` 交给服务器。服务器的应答稍后经 [`App::code_language_answer`] 交还。
     pub(super) fn code_language(
         &mut self,
         plugin: &str,
@@ -228,6 +243,16 @@ impl App {
                     })
                     .collect();
                 let result = Json::object([("servers", Json::Array(list))]);
+                let receipt = Some(receipt.clone());
+                self.code_session_answer(plugin, id.clone(), method, Ok(result), receipt);
+                return Ok(());
+            }
+            LanguageRequest::Restart { .. } => {
+                if !self.code_has_permission(plugin, &Permission::Commands) {
+                    return Err(Failure::Denied);
+                }
+                let restarted = self.restart_running_lsp(document);
+                let result = Json::object([("restarted", Json::Bool(restarted))]);
                 let receipt = Some(receipt.clone());
                 self.code_session_answer(plugin, id.clone(), method, Ok(result), receipt);
                 return Ok(());

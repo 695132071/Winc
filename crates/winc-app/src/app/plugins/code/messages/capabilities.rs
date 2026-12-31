@@ -551,6 +551,7 @@ pub(in crate::app::plugins::code) fn capabilities() -> Json {
                     "winc/lspRequest",
                     "document revision method params server result encoding",
                 ),
+                ("winc/restartLanguageServer", "document restarted"),
                 ("winc/runCommand", "command ran"),
                 ("winc/sendKeys", "keys"),
                 (

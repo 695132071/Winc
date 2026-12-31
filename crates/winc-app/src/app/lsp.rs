@@ -619,6 +619,21 @@ impl App {
         self.request_redraw();
     }
 
+    /// 重新启动文档 `id` 关联且正在运行的服务器，返回是否至少有一台。
+    pub(in crate::app) fn restart_running_lsp(&mut self, id: DocumentId) -> bool {
+        let keys: Vec<ServerKey> = {
+            let hub = self.link.shared.lsp.borrow();
+            let running = |key: &&ServerKey| {
+                (hub.get(key)).is_some_and(|server| server.client.is_some() && !server.stopping)
+            };
+            self.lsp.keys(id).filter(running).cloned().collect()
+        };
+        for key in &keys {
+            self.stop_lsp(key, true);
+        }
+        !keys.is_empty()
+    }
+
     /// 为 Python 语言服务器解析默认的解释器（主机路径）：
     /// 优先使用用户在当前工作区选择的解释器（`chosen_python`），其次自动探测服务器根目录及
     /// 所属工作区根目录中的 `.venv` / `venv`。

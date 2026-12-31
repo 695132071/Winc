@@ -234,7 +234,10 @@ impl App {
                 | Request::ApplyEdit(_)
                 | Request::SetSelection(_)
                 | Request::ScrollEditor(_))
-        ) || matches!(method, "winc/lspRequest" | "winc/lspServers");
+        ) || matches!(
+            method,
+            "winc/lspRequest" | "winc/lspServers" | "winc/restartLanguageServer"
+        );
         let result = match request {
             Err(reason) => Err(Failure::Params(reason)),
             Ok(Request::GetEditor { text }) => match self.code_editor_state(text, &id) {

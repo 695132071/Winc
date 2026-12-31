@@ -183,6 +183,7 @@ const REQUESTS: &[(&str, RequestHandler)] = &[
     ("winc/watchFiles", files::watch_files),
     ("winc/lspServers", language::servers),
     ("winc/lspRequest", language::forward),
+    ("winc/restartLanguageServer", language::restart),
     ("winc/runCommand", commands::run_command),
     ("winc/sendKeys", commands::send_keys),
     ("winc/getKeymap", commands::get_keymap),
