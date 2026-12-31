@@ -33,6 +33,7 @@ mod language;
 mod lifetime;
 mod mailbox;
 mod marks;
+pub(in crate::app::plugins) mod menus;
 pub(in crate::app) mod messages;
 mod navigation;
 pub(in crate::app::plugins) mod nodes;

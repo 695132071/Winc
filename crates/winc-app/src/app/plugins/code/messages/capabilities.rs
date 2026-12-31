@@ -3,7 +3,7 @@
 use super::*;
 use crate::app::editor::format as formatting;
 use crate::app::plugins::code::{
-    self, colors, completion, documents, language, lifetime, nodes, process, terminals,
+    self, colors, completion, documents, language, lifetime, menus, nodes, process, terminals,
 };
 use crate::app::plugins::pages::controls::InputKeys;
 use crate::app::plugins::{page_images, pages};
@@ -132,7 +132,7 @@ fn limits() -> Json {
         ("decorations", number(annotations::MAX_ITEMS)),
         ("decorationText", number(annotations::MAX_TEXT)),
         ("decorationTooltip", number(annotations::MAX_TOOLTIP)),
-        ("decorationMenu", number(annotations::MAX_MENU)),
+        ("decorationMenu", number(menus::MAX_ITEMS)),
         ("decorationIcons", number(annotations::icons::MAX_FILES)),
         ("diagnosticFiles", number(diagnostics::MAX_FILES)),
         ("diagnostics", number(diagnostics::MAX_ITEMS)),
