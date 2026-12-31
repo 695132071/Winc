@@ -27,6 +27,7 @@ mod linked;
 pub(in crate::app) mod manifest;
 mod navigation;
 mod policy;
+pub(in crate::app) mod prefetch;
 mod probe;
 pub(crate) mod problems;
 mod prompt;
@@ -334,6 +335,8 @@ pub(crate) struct Manager {
     navigation: Option<navigation::DeferredNavigation>,
     /// 正在后台读取预览行的定义或引用列表。
     previews: Option<navigation::PlacePreviews>,
+    /// 远端悬停预取的定义位置和目标文件。
+    prefetch: prefetch::Prefetch,
     /// 辅助栏中当前的调用层级。
     calls: Option<calls::Tree>,
     /// 问题面板。
@@ -614,7 +617,7 @@ impl App {
 
     /// 把服务器 `source` 给出的文件 URI 换算为本程序的路径，按该服务器所在的主机换算。来源未知时
     /// 同 [`App::lsp_uri_path`]。
-    fn lsp_source_path(&self, source: Option<&LspSource>, uri: &str) -> Option<PathBuf> {
+    pub(super) fn lsp_source_path(&self, source: Option<&LspSource>, uri: &str) -> Option<PathBuf> {
         match source {
             Some(LspSource(key)) => winc_editor::shell::lsp_path(&key.root, uri),
             None => self.lsp_uri_path(uri),
