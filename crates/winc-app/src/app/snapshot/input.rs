@@ -72,3 +72,129 @@ fn status_bar_and_popup_items_activate_on_release() {
     app.on_mouse_up(MouseButton::Left);
     assert!(app.popup().is_none());
 }
+
+#[test]
+fn status_bar_popovers_close_on_reclick_blank_area_and_other_status_items() {
+    use crate::app::BarButtonId;
+    use winc_editor::git::{Head, Status};
+    use winc_keymap::Action;
+
+    let mut app = blank_app(false);
+    app.config.remote_enabled = Some(true);
+    app.new_file();
+    app.git.status = Some(Status {
+        head: Some(Head::Branch("main".into())),
+        ..Status::default()
+    });
+    paint(&mut app);
+
+    let bar = app.layout.status;
+    let status_rect = |app: &App, item: StatusItem| {
+        app.hits
+            .status
+            .iter()
+            .find_map(|&(r, i)| (i == item).then_some(r))
+            .unwrap_or_else(|| panic!("status item {item:?} should be painted"))
+    };
+    let center = |r: cpui_render::Rect| (r.x + r.w / 2.0, r.y + r.h / 2.0);
+    let left_end = app
+        .hits
+        .crumbs
+        .iter()
+        .map(|(r, _)| r.right())
+        .chain(
+            app.hits
+                .status
+                .iter()
+                .filter(|(_, i)| *i == StatusItem::Remote)
+                .map(|(r, _)| r.right()),
+        )
+        .fold(bar.x, f32::max);
+    let right_start = app
+        .hits
+        .status
+        .iter()
+        .filter(|(_, i)| *i != StatusItem::Remote)
+        .map(|(r, _)| r.x)
+        .chain(app.hits.status_buttons.iter().map(|(r, _)| r.x))
+        .fold(bar.right(), f32::min);
+    let blank = ((left_end + right_start) / 2.0, bar.y + bar.h / 2.0);
+    assert!(
+        right_start - left_end > 20.0,
+        "expected blank area in status bar"
+    );
+    app.on_mouse_move(blank.0, blank.1);
+    assert_eq!(app.pointer.hover, Hover::None);
+
+    let pos_pt = center(status_rect(&app, StatusItem::Position));
+    let enc_pt = center(status_rect(&app, StatusItem::Encoding));
+    let branch_pt = center(status_rect(&app, StatusItem::Branch));
+    let notices_pt = center(
+        app.bar_button_rect(BarButtonId::Builtin(Action::RecentNotices))
+            .expect("notices button should be painted"),
+    );
+    let remote_pt = center(
+        app.bar_button_rect(BarButtonId::Builtin(Action::RemoteConnect))
+            .expect("remote button should be painted"),
+    );
+
+    // 转到行（顶部中央输入条）：再次点击、点击状态栏空白处、点击其他状态栏项都能关闭。
+    click(&mut app, pos_pt);
+    assert!(app.bars.goto_input.is_some());
+    paint(&mut app);
+    click(&mut app, pos_pt);
+    assert!(app.bars.goto_input.is_none());
+    assert_eq!(app.focus, Focus::Editor);
+
+    paint(&mut app);
+    click(&mut app, pos_pt);
+    assert!(app.bars.goto_input.is_some());
+    paint(&mut app);
+    click(&mut app, blank);
+    assert!(app.bars.goto_input.is_none());
+    assert_eq!(app.focus, Focus::Editor);
+
+    paint(&mut app);
+    click(&mut app, pos_pt);
+    assert!(app.bars.goto_input.is_some());
+    paint(&mut app);
+    click(&mut app, enc_pt);
+    assert!(app.bars.goto_input.is_none());
+    assert!(app.popup().is_some());
+    paint(&mut app);
+    click(&mut app, blank);
+    assert!(app.popup().is_none());
+
+    // 通知、SSH、Git 分支浮窗：再次点击与点击状态栏空白处均直接收起。
+    for (pt, is_open) in [
+        (
+            notices_pt,
+            (|a: &App| a.overlays.picker.open && a.overlays.picker.notices()) as fn(&App) -> bool,
+        ),
+        (
+            remote_pt,
+            (|a: &App| a.overlays.picker.open && a.overlays.picker.remote().is_some())
+                as fn(&App) -> bool,
+        ),
+        (
+            branch_pt,
+            (|a: &App| a.overlays.picker.open && a.overlays.picker.branch_rows().is_some())
+                as fn(&App) -> bool,
+        ),
+    ] {
+        paint(&mut app);
+        click(&mut app, pt);
+        assert!(is_open(&app));
+        paint(&mut app);
+        click(&mut app, pt);
+        assert!(!app.overlays.picker.open);
+
+        paint(&mut app);
+        click(&mut app, pt);
+        assert!(is_open(&app));
+        paint(&mut app);
+        click(&mut app, blank);
+        assert!(!app.overlays.picker.open);
+    }
+}
+
