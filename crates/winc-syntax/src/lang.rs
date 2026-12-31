@@ -144,6 +144,28 @@ const RELATED: &[&[&str]] = &[
 ];
 
 impl Language {
+    /// 按 VS Code 的语言标识查找 Winc 内置语言。导入扩展、代码片段和主题时使用同一份对应关系。
+    pub fn from_vscode(id: &str) -> Option<&'static Self> {
+        by_id(match id {
+            "bat" => "batch",
+            "shellscript" => "shell",
+            "javascriptreact" => "javascript",
+            "typescriptreact" => "tsx",
+            "json5" | "snippets" => "json",
+            "tex" => "latex",
+            "proto" | "proto3" => "protobuf",
+            "terraform" => "hcl",
+            "commonlisp" | "lisp" => "common-lisp",
+            "dockercompose" | "github-actions-workflow" => "yaml",
+            "cuda-cpp" => "cpp",
+            "octave" => "matlab",
+            "xsl" => "xml",
+            "pwsh" => "powershell",
+            "plaintext" => "text",
+            _ => id,
+        })
+    }
+
     /// 语言是否具有可用的着色规则。
     pub fn has_highlighting(&self) -> bool {
         let rules = self.base.unwrap_or(self);

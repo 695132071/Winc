@@ -845,17 +845,37 @@ fn decode(
     let builtin = bit("defaultLibrary");
     let readonly = bit("readonly");
     let inactive = bit("inactive");
-    let kinds: Vec<_> = (options.types.iter())
+    // 声明和定义用同一选择器。按服务器的图例预先计算位掩码，逐个记号解码时只查表。
+    let declaration = bit("declaration") | bit("definition");
+    let modifiers = [
+        ("defaultLibrary", builtin),
+        ("readonly", readonly),
+        ("declaration", declaration),
+        ("documentation", bit("documentation")),
+        ("controlFlow", bit("controlFlow")),
+    ];
+    let kinds: Vec<_> = options
+        .types
+        .iter()
         .map(|name| {
             let (kind, scope) = semantic_kind(name)?;
-            // 主题可以为带修饰符的类别另外指定颜色，同时带有几个时取靠前的一个。
-            let modified: Vec<_> = MODIFIERS
+            let mut modified: Vec<_> = modifiers
                 .iter()
-                .filter_map(|modifier| {
+                .filter(|(_, mask)| *mask != 0)
+                .filter_map(|(modifier, mask)| {
                     let scope = semantic_kind(&format!("{name}.{modifier}"))?.1;
-                    Some((bit(modifier), scope))
+                    Some((*mask, scope))
                 })
                 .collect();
+            if modified.len() > 1 {
+                for (pair, first, second) in TokenScope::combinations() {
+                    let mask = |target| modified.iter().find(|(_, s)| *s == target).map(|m| m.0);
+                    if let (Some(a), Some(b)) = (mask(first), mask(second)) {
+                        modified.insert(0, (a | b, pair));
+                        break;
+                    }
+                }
+            }
             Some((kind, scope, modified))
         })
         .collect();
@@ -875,12 +895,18 @@ fn decode(
         } else {
             *offset as usize
         };
+        // 同一语义的位可能有多个，只要报告了其中之一就匹配该组。
+        let flags = if bits & declaration != 0 {
+            bits | declaration
+        } else {
+            *bits
+        };
         // 条件编译中未启用的代码按注释着色，不论类别是否认识。标准库来源不改变函数、命名空间等
         // 类别。
         let (mut kind, scope) = match kinds.get(*kind as usize) {
             Some(_) if bits & inactive != 0 => (TokenKind::Comment, excluded),
             Some(Some((kind, scope, modified))) => {
-                let modified = modified.iter().find(|(bit, _)| bits & bit != 0);
+                let modified = modified.iter().find(|(mask, _)| flags & *mask == *mask);
                 (*kind, modified.map_or(*scope, |(_, scope)| *scope))
             }
             _ => continue,
@@ -941,16 +967,6 @@ fn decode(
         tokens: out,
     })
 }
-
-/// 主题可以单独指定颜色的修饰符。
-const MODIFIERS: [&str; 6] = [
-    "defaultLibrary",
-    "readonly",
-    "declaration",
-    "definition",
-    "documentation",
-    "controlFlow",
-];
 
 /// 把一行中与显示范围 `from..end`（字符，相对行首）相交的标记叠加到词法结果上，
 /// 各标记记为属于语言 `key`。
@@ -1312,3 +1328,6 @@ fn inline_semantic_shift_preserves_and_translates_same_line_tokens() {
     );
     assert_eq!(out, [tok(2, 11, TokenKind::Variable)]);
 }
+
+#[cfg(test)]
+mod tests;

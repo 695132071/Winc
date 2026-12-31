@@ -9,7 +9,7 @@ use crate::definition::KINDS;
 /// 记号的细分类别及其所在的语言。默认值没有细分类别，也不属于任何语言。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub struct TokenScope {
-    /// 在 [`SCOPES`] 中的序号加一，没有细分类别时为零。
+    /// 词法细分类别或语义修饰符组合的编号，没有细分类别时为零。
     name: u8,
     language: LanguageKey,
 }
@@ -110,7 +110,23 @@ const SCOPES: &[(&str, TokenKind, &str)] = {
     ]
 };
 
-/// 细分类别的数量，包括表示没有细分类别的零号。
+/// 同一记号可同时命中的修饰符。组合仅用于语言服务器，紧随词法类别编号，
+/// 不占用词法缓存的标志位。优先级相同时沿用原有的标准库优先顺序。
+static COMBINATIONS: LazyLock<[(TokenScope, TokenScope); 3]> = LazyLock::new(|| {
+    [
+        ("variable.defaultLibrary", "variable.readonly"),
+        ("function.defaultLibrary", "function.declaration"),
+        ("method.defaultLibrary", "method.declaration"),
+    ]
+    .map(|(first, second)| {
+        (
+            TokenScope::named(first).unwrap(),
+            TokenScope::named(second).unwrap(),
+        )
+    })
+});
+
+/// 词法细分类别数，含表示没有细分类别的零号。
 const COUNT: usize = SCOPES.len() + 1;
 
 impl TokenScope {
@@ -142,7 +158,12 @@ impl TokenScope {
 
     /// 上级细分类别，没有时返回 `None`。
     pub fn parent(self) -> Option<Self> {
-        Self::named(self.entry()?.2)
+        let parent = self.entry()?.2;
+        if parent.is_empty() {
+            None
+        } else {
+            Self::named(parent)
+        }
     }
 
     /// 细分类别所属的类别，没有细分类别时返回 `None`。
@@ -155,14 +176,22 @@ impl TokenScope {
         usize::from(self.name)
     }
 
-    /// 细分类别的数量，包括表示没有细分类别的零号。
+    /// 包括空类别和修饰符组合在内的总数。
     pub fn count() -> usize {
-        COUNT
+        COUNT + COMBINATIONS.len()
     }
 
-    /// 依次返回每个序号对应的值。
-    pub fn all() -> impl Iterator<Item = Self> {
-        (0..COUNT as u8).map(Self::from_index)
+    /// 依次返回有名称的单项类别（不含空类别与组合）。
+    pub fn named_scopes() -> impl Iterator<Item = Self> {
+        (1..COUNT as u8).map(Self::from_index)
+    }
+
+    /// 依次返回组合及其两项选择器。组合与单项共用同一类别和普通上级。
+    pub fn combinations() -> impl Iterator<Item = (Self, Self, Self)> {
+        COMBINATIONS
+            .iter()
+            .enumerate()
+            .map(|(i, &(a, b))| (Self::from_index((COUNT + i) as u8), a, b))
     }
 
     pub(crate) fn from_index(name: u8) -> Self {
@@ -173,7 +202,12 @@ impl TokenScope {
     }
 
     fn entry(self) -> Option<&'static (&'static str, TokenKind, &'static str)> {
-        SCOPES.get(self.index().checked_sub(1)?)
+        // 组合中两个选择器的基础类别和上级相同。
+        let mut index = self.index();
+        if index >= COUNT {
+            index = COMBINATIONS[index - COUNT].0.index();
+        }
+        SCOPES.get(index.checked_sub(1)?)
     }
 
     fn named(name: &str) -> Option<Self> {

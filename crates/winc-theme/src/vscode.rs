@@ -11,6 +11,7 @@ use std::sync::Arc;
 
 use winc_config::Json;
 use winc_i18n::t;
+use winc_syntax::Language;
 
 use super::list::BuiltIn;
 use super::semantic::{Rule, SemanticColors};
@@ -166,7 +167,17 @@ impl Layers {
             }
         }
         if let Some(rules) = data.get("semanticTokenColors").and_then(Json::as_object) {
-            self.semantic.extend(rules.clone());
+            // 合并继承的规则前先统一语言标识，避免导出后同一选择器出现多次。
+            for (selector, value) in rules {
+                let key = if let Some((name, id)) = selector.split_once(':')
+                    && let Some(language) = Language::from_vscode(id.trim())
+                {
+                    format!("{}:{}", name.trim(), language.id)
+                } else {
+                    selector.clone()
+                };
+                self.semantic.insert(key, value.clone());
+            }
         }
         if let Some(kind) = data.get("type").and_then(Json::as_str) {
             self.kind = Some(kind.to_owned());
@@ -240,13 +251,7 @@ fn syntax(layers: &mut Layers) -> ([Option<Color>; SYNTAX_COUNT], [TokenStyle; S
             .and_then(rgba);
         let (font_style, unsupported) = match settings.and_then(|s| s.get("fontStyle")) {
             Some(value) => match value.as_str() {
-                Some(raw) => {
-                    let (style, bad) = TokenStyle::parse_flags(raw);
-                    // 仅含不支持修饰词（如 `underline`）的规则不覆盖前序的斜体/粗体；
-                    // 空字符串仍作为显式复位为 `PLAIN`。
-                    let style = (!(style == TokenStyle::PLAIN && bad)).then_some(style);
-                    (style, bad)
-                }
+                Some(raw) => TokenStyle::from_font_style(raw),
                 None => (None, true),
             },
             None => (None, false),
@@ -387,7 +392,7 @@ fn convert_in(
     for (selector, value) in &layers.semantic {
         match Rule::new(selector, value).filter(|rule| !rule.is_empty()) {
             Some(mut rule) => {
-                rule.color = rule.color.map(|color| opaque(color, card));
+                rule.paint.color = rule.paint.color.map(|color| opaque(color, card));
                 rules.push(rule);
             }
             None => layers.skipped += 1,
@@ -428,6 +433,13 @@ mod tests {
                 "editor.background": "#1f2430",
                 "editor.foreground": "#d4d4d4"
             },
+            "semanticTokenColors": {
+                "method": { "bold": true, "foreground": "#FF0000" },
+                "method:typescriptreact": { "italic": true },
+                "method.declaration": { "bold": false },
+                "function:typescriptreact": "#00FF00",
+                "method:rust": { "fontStyle": "underline" }
+            },
             "tokenColors": [
                 { "scope": "keyword", "settings": { "foreground": "#c678dd", "fontStyle": "italic" } },
                 { "scope": "keyword.control", "settings": { "fontStyle": "underline" } },
@@ -442,7 +454,7 @@ mod tests {
         let imported = convert(&path, None, true).unwrap();
         let _ = std::fs::remove_dir_all(&dir);
 
-        assert_eq!(imported.skipped, 2);
+        assert_eq!(imported.skipped, 3);
         assert_eq!(
             imported.palette.kind_style(winc_syntax::TokenKind::Keyword),
             TokenStyle {
@@ -473,5 +485,25 @@ mod tests {
         let (reloaded, problems) = custom::parse_theme("styled", &file).unwrap();
         assert!(problems.is_empty(), "{problems:?}");
         assert_eq!(reloaded.palette, imported.palette);
+        let (kind, scope) = winc_syntax::semantic_kind("method").unwrap();
+        let tsx = scope.in_language(winc_syntax::LanguageKey::of("tsx"));
+        assert_eq!(
+            reloaded.palette.token_style(kind, tsx),
+            TokenStyle {
+                bold: true,
+                italic: true
+            }
+        );
+        assert!(!reloaded.palette.token_style(kind, scope).italic);
+        assert_eq!(reloaded.palette.token(kind, tsx), Color::hex(0x00ff00));
+        let (_, declaration) = winc_syntax::semantic_kind("method.declaration").unwrap();
+        let declaration = declaration.in_language(tsx.language());
+        assert_eq!(
+            reloaded.palette.token_style(kind, declaration),
+            TokenStyle {
+                bold: false,
+                italic: true
+            }
+        );
     }
 }

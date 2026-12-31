@@ -58,6 +58,13 @@ impl TokenStyle {
         }
     }
 
+    /// 解析主题的 `fontStyle`。只含不支持的修饰词时沿用原有样式，空字符串显式清除样式。
+    pub(crate) fn from_font_style(text: &str) -> (Option<Self>, bool) {
+        let (style, unsupported) = Self::parse_flags(text);
+        let applicable = style != Self::PLAIN || !unsupported;
+        (applicable.then_some(style), unsupported)
+    }
+
     /// 解析以空白分隔的 `italic` / `bold` 修饰词，返回样式以及是否包含不支持的修饰词。
     pub(crate) fn parse_flags(text: &str) -> (Self, bool) {
         let mut style = Self::PLAIN;
@@ -829,10 +836,10 @@ impl Palette {
 
     /// 返回类别为 `kind`、细分类别为 `scope` 的记号的字体样式。未配置时为 [`TokenStyle::PLAIN`]。
     pub fn token_style(&self, kind: TokenKind, scope: TokenScope) -> TokenStyle {
+        let base = self.kind_style(kind);
         self.semantic
             .as_ref()
-            .and_then(|semantic| semantic.style(kind, scope))
-            .unwrap_or_else(|| self.kind_style(kind))
+            .map_or(base, |semantic| semantic.style(kind, scope, base))
     }
 
     /// 返回语法标记 `kind` 在 `colors.syntax` 中对应的颜色。
