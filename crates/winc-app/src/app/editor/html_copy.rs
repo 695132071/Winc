@@ -4,7 +4,7 @@ use std::fmt::Write as _;
 use std::ops::Range;
 
 use winc_core::Lines;
-use winc_syntax::{Token, TokenKind};
+use winc_syntax::{Token, TokenKind, TokenScope};
 
 use super::*;
 
@@ -214,15 +214,18 @@ impl App {
                 while row.tokens.get(token_idx).is_some_and(|t| t.end <= offset) {
                     token_idx += 1;
                 }
-                let kind = row
+                let (kind, scope) = row
                     .tokens
                     .get(token_idx)
                     .filter(|t| t.start <= offset && offset < t.end)
-                    .map_or(TokenKind::Text, |t| t.kind);
-                let token_style =
-                    crate::view::resolved_token_style(&self.palette, kind, italic_comments);
+                    .map_or((TokenKind::Text, TokenScope::PLAIN), |t| (t.kind, t.scope));
+                let token_style = crate::view::resolved_token_style(
+                    &self.palette,
+                    (kind, scope),
+                    italic_comments,
+                );
                 let style = RunStyle {
-                    rgb: color_rgb(self.palette.token(kind)),
+                    rgb: color_rgb(self.palette.token(kind, scope)),
                     italic: token_style.italic || kind == TokenKind::Emphasis,
                     bold: token_style.bold || kind == TokenKind::Strong,
                 };

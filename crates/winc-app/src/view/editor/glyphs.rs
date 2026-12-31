@@ -21,13 +21,13 @@ pub(super) fn draw_deleted_mark(
     }
 }
 
-/// 解析记号 `kind` 的最终字体样式，注释斜体继续由 `italic_comments` 控制。
+/// 解析记号的最终字体样式，注释斜体继续由 `italic_comments` 控制。
 pub(crate) fn resolved_token_style(
     palette: &winc_theme::Palette,
-    kind: TokenKind,
+    (kind, scope): (TokenKind, TokenScope),
     italic_comments: bool,
 ) -> winc_theme::TokenStyle {
-    let mut style = palette.token_style(kind);
+    let mut style = palette.token_style(kind, scope);
     if kind == TokenKind::Comment {
         style.italic = italic_comments;
     }
@@ -37,11 +37,11 @@ pub(crate) fn resolved_token_style(
 /// 返回代码中 `kind` 类文字的等宽字体，结合主题字体样式；注释斜体继续由 `italic_comments` 控制。
 pub(in crate::view) fn token_font(
     palette: &winc_theme::Palette,
-    kind: TokenKind,
+    class: (TokenKind, TokenScope),
     size: f32,
     italic_comments: bool,
 ) -> Font {
-    let style = resolved_token_style(palette, kind, italic_comments);
+    let style = resolved_token_style(palette, class, italic_comments);
     let mut font = Font::mono(size);
     if style.bold {
         font = font.bold();
@@ -441,9 +441,10 @@ pub(in crate::view) fn draw_glyph_run(
         }
 
         let current = tokens.get(token).filter(|t| t.start <= col);
-        let kind = current.map_or(TokenKind::Text, |t| t.kind);
+        let class @ (kind, scope) =
+            current.map_or((TokenKind::Text, TokenScope::PLAIN), |t| (t.kind, t.scope));
         let font = (
-            token_font(p, kind, app.fonts.code, italic_comments),
+            token_font(p, class, app.fonts.code, italic_comments),
             cell,
             width,
         );
@@ -454,7 +455,7 @@ pub(in crate::view) fn draw_glyph_run(
             // 语言服务器标为注释的未启用代码中，括号与其余文字同色。
             bracket_color
                 .filter(|_| kind != TokenKind::Comment)
-                .unwrap_or_else(|| p.token(kind))
+                .unwrap_or_else(|| p.token(kind, scope))
         };
         let at = (x, baseline);
         // 连字只在同一种颜色之内：到所在记号的末尾，或到下一个记号的开头，也不跨过变淡的边界
@@ -659,9 +660,9 @@ pub(super) fn draw_columns(
         // 分隔符：其后的字符属于下一列（分隔符是行内最后一个字符时，其后没有字符）。
         let is_separator = c == separator && fields.get(col + 1).is_none_or(|&next| next != field);
         let color = if is_separator {
-            p.token(TokenKind::Separator)
+            p.token(TokenKind::Separator, TokenScope::PLAIN)
         } else {
-            p.token(COLUMN_KINDS[field % COLUMN_KINDS.len()])
+            p.token(COLUMN_KINDS[field % COLUMN_KINDS.len()], TokenScope::PLAIN)
         };
         // 按字符自身的宽度绘制，不计入为对齐而留出的空白。
         let font = (

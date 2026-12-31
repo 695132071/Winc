@@ -7,11 +7,13 @@ pub use sources::{Source, installed};
 use std::collections::BTreeMap;
 use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use winc_config::Json;
 use winc_i18n::t;
 
 use super::list::BuiltIn;
+use super::semantic::{Rule, SemanticColors};
 use super::{Color, Palette, SYNTAX_COUNT, TokenStyle, Tokens, custom, luminance, opaque};
 
 /// 导入自 VS Code 配色文件的结果。
@@ -88,6 +90,7 @@ struct Layers {
     root: Option<PathBuf>,
     colors: BTreeMap<String, Json>,
     rules: Vec<Json>,
+    semantic: BTreeMap<String, Json>,
     kind: Option<String>,
     name: Option<String>,
     skipped: usize,
@@ -162,10 +165,9 @@ impl Layers {
                     .extend_from_slice(tokens.as_array().ok_or_else(|| invalid("tokenColors"))?);
             }
         }
-        self.skipped += data
-            .get("semanticTokenColors")
-            .and_then(Json::as_object)
-            .map_or(0, BTreeMap::len);
+        if let Some(rules) = data.get("semanticTokenColors").and_then(Json::as_object) {
+            self.semantic.extend(rules.clone());
+        }
         if let Some(kind) = data.get("type").and_then(Json::as_str) {
             self.kind = Some(kind.to_owned());
         }
@@ -381,6 +383,18 @@ fn convert_in(
     }
     tokens.overrides.import(lookup)?;
     tokens.overrides.syntax_styles = styles;
+    let mut rules = Vec::with_capacity(layers.semantic.len());
+    for (selector, value) in &layers.semantic {
+        match Rule::new(selector, value).filter(|rule| !rule.is_empty()) {
+            Some(mut rule) => {
+                rule.color = rule.color.map(|color| opaque(color, card));
+                rules.push(rule);
+            }
+            None => layers.skipped += 1,
+        }
+    }
+    let mut palette = base.build(tokens);
+    palette.semantic = SemanticColors::new(rules).map(Arc::new);
     let name = source
         .map(|s| s.name.as_str())
         .or(layers.name.as_deref())
@@ -390,7 +404,7 @@ fn convert_in(
         .to_owned();
     Ok(Import {
         name,
-        palette: base.build(tokens),
+        palette,
         tokens,
         skipped: layers.skipped,
         base: base.id,
@@ -430,29 +444,25 @@ mod tests {
 
         assert_eq!(imported.skipped, 2);
         assert_eq!(
-            imported
-                .palette
-                .token_style(winc_syntax::TokenKind::Keyword),
+            imported.palette.kind_style(winc_syntax::TokenKind::Keyword),
             TokenStyle {
                 italic: true,
                 bold: false
             }
         );
         assert_eq!(
-            imported.palette.token_style(winc_syntax::TokenKind::Type),
+            imported.palette.kind_style(winc_syntax::TokenKind::Type),
             TokenStyle {
                 italic: false,
                 bold: true
             }
         );
         assert_eq!(
-            imported
-                .palette
-                .token_style(winc_syntax::TokenKind::Comment),
+            imported.palette.kind_style(winc_syntax::TokenKind::Comment),
             TokenStyle::PLAIN
         );
         assert_eq!(
-            imported.palette.token_style(winc_syntax::TokenKind::String),
+            imported.palette.kind_style(winc_syntax::TokenKind::String),
             TokenStyle {
                 italic: true,
                 bold: false

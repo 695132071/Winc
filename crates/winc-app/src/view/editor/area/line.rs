@@ -1258,18 +1258,18 @@ pub(in crate::view) fn draw_token_strike(
 ) {
     let (first, last) = (range.start, range.end);
     let mut at = first;
-    let mut run = |a: usize, b: usize, kind: TokenKind| {
+    let mut run = |a: usize, b: usize, kind: TokenKind, scope: TokenScope| {
         if a < b {
-            draw_span(a, b, p.token(kind));
+            draw_span(a, b, p.token(kind, scope));
         }
     };
     for token in tokens.iter().filter(|t| t.end > first && t.start < last) {
-        run(at, token.start.max(at), TokenKind::Text);
+        run(at, token.start.max(at), TokenKind::Text, TokenScope::PLAIN);
         at = at.max(token.start);
-        run(at, token.end.min(last), token.kind);
+        run(at, token.end.min(last), token.kind, token.scope);
         at = token.end.min(last).max(at);
     }
-    run(at, last, TokenKind::Text);
+    run(at, last, TokenKind::Text, TokenScope::PLAIN);
 }
 
 /// 按起点合并文档 `doc` 第 `line` 行的未启用代码与标为未使用的诊断，将需淡化的列写入 `out`。

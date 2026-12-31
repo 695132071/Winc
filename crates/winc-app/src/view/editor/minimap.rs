@@ -155,6 +155,7 @@ struct MinimapGlyph {
     column: u16,
     width: u8,
     kind: TokenKind,
+    scope: TokenScope,
 }
 
 /// [`MinimapRows`] 的行数回收阈值；超出时保留当前显示的行。
@@ -527,7 +528,7 @@ pub(super) fn draw_minimap(app: &mut App, frame: &mut Frame<'_>, index: usize) {
 
 impl MinimapGlyph {
     fn color(&self, palette: &Palette) -> Color {
-        let color = palette.token(self.kind);
+        let color = palette.token(self.kind, self.scope);
         if self.kind == TokenKind::Comment {
             color.alpha(color.a * COMMENT_OPACITY)
         } else {
@@ -568,6 +569,7 @@ fn glyphs(
                     column: (column + k) as u16,
                     width: 1,
                     kind: TokenKind::Comment,
+                    scope: TokenScope::PLAIN,
                 });
             }
             continue;
@@ -578,15 +580,18 @@ fn glyphs(
         while next < tokens.len() && tokens[next].end <= i {
             next += 1;
         }
-        let kind = tokens
+        let (kind, scope) = tokens
             .get(next)
             .filter(|token| token.start <= i)
-            .map_or(TokenKind::Text, |token| token.kind);
+            .map_or((TokenKind::Text, TokenScope::PLAIN), |token| {
+                (token.kind, token.scope)
+            });
         f(MinimapGlyph {
             ch: c,
             column: column as u16,
             width: width as u8,
             kind,
+            scope,
         });
     }
 }
