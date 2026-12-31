@@ -473,7 +473,7 @@ enum Signal {
 /// 连接状况变化的通知。
 type Notify = Arc<dyn Fn(Signal) + Send + Sync>;
 
-/// Windows OpenSSH 通过窄字符环境变量读取 SSH_ASKPASS，安装目录中的中文可能丢失。
+/// Windows OpenSSH 通过窄字符环境变量读取 `SSH_ASKPASS`，安装目录中的中文可能丢失。
 /// 只给这个 ssh 子进程设置工作目录，程序名显式带当前目录，避免从 PATH 启动同名程序。
 #[cfg(any(windows, test))]
 fn windows_askpass(command: &mut Command, program: &Path) {
