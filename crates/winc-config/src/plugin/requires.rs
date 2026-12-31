@@ -6,7 +6,7 @@
 use crate::Json;
 
 use super::discover::SystemText;
-use super::issue::{Expected, Issue, Reason, optional_text, text, unknown_keys};
+use super::issue::{Expected, Issue, Reason, optional_text, unknown_keys};
 use super::keys::REQUIREMENT_FIELDS;
 use super::{
     Platform, Setting, SettingType, check_global_path, permissions, valid_git_url, valid_key,
@@ -21,11 +21,12 @@ pub const MAX_REQUIREMENT_MESSAGE_CHARS: usize = 500;
 /// 运行前须能找到的一个程序。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Requirement {
-    /// 清单中写的 `program`：程序名，或引用设置的 `${setting:<key>}`。判断重复时按它比较。
+    /// 清单中写的 `program`：程序名、引用设置的 `${setting:<key>}`，或按系统给出程序名的对象的
+    /// JSON 文字。判断重复时按它比较。
     pub program: String,
     /// `program` 引用的设置的键，`program` 是程序名时为 `None`。
     pub setting: Option<String>,
-    /// 引用的设置为空时查找的程序名，可以按系统分别给出。
+    /// 引用的设置为空时查找的程序名，可以按系统分别给出。`program` 是对象时为该对象的值。
     pub fallback: Option<SystemText>,
     /// 引用的选项设置的 `discover.auto`：设置为空、在该系统上又没有 `fallback` 时查找它。
     pub auto: Option<SystemText>,
@@ -57,19 +58,23 @@ impl Wanted {
 
 impl Requirement {
     /// 返回在系统 `platform` 的主机上要查找的对象。`value` 返回设置的当前值，只对引用设置的项
-    /// 调用。设置为空时查找 [`Requirement::unset`]，没有时无需查找，返回 `None`。
+    /// 调用。设置为空或 `program` 是对象时查找 [`Requirement::unset`]，没有时无需查找，返回
+    /// `None`。
     pub fn wanted<'a>(
         &self,
         value: impl FnOnce(&str) -> Option<&'a str>,
         platform: Option<Platform>,
     ) -> Option<Wanted> {
         match &self.setting {
+            None if self.fallback.is_some() => {
+                Some(Wanted::Program(self.unset(platform)?.to_owned()))
+            }
             None => Some(Wanted::Program(self.program.clone())),
             Some(key) => setting_program(value(key).unwrap_or_default(), self.unset(platform)),
         }
     }
 
-    /// 返回引用的设置为空时在系统 `platform` 上查找的程序或路径：`fallback` 在该系统上的值，
+    /// 返回没有设置的值时在系统 `platform` 上查找的程序或路径：`fallback` 在该系统上的值，
     /// 没有时为设置的 `discover.auto` 在该系统上的值。
     pub fn unset(&self, platform: Option<Platform>) -> Option<&str> {
         let auto = || self.auto.as_ref()?.on(platform);
@@ -166,12 +171,21 @@ fn parse(item: &Json, settings: &[Setting]) -> Result<Requirement, Issue> {
         return Err(issue);
     }
     let at = |reason: Reason, key: &str| Issue::from(reason).at(key);
+    let mut systems = None;
     let program = match item.get("program") {
         None => return Err(Reason::Missing("program").into()),
         Some(Json::String(text)) if text.is_empty() => return Err(at(Reason::Empty, "program")),
-        Some(value) => text(value).map_err(|issue| issue.at("program"))?,
+        Some(Json::String(text)) => text.clone(),
+        Some(value) => {
+            let listed = SystemText::parse(value, permissions::valid_name, Reason::BadProgram)
+                .map_err(|issue| issue.at("program"))?;
+            systems = Some(listed);
+            value.compact()
+        }
     };
-    let setting = if program.contains("${") {
+    let setting = if systems.is_some() {
+        None
+    } else if program.contains("${") {
         let key = program
             .strip_prefix("${setting:")
             .and_then(|rest| rest.strip_suffix('}'))
@@ -219,7 +233,7 @@ fn parse(item: &Json, settings: &[Setting]) -> Result<Requirement, Issue> {
     Ok(Requirement {
         program,
         setting,
-        fallback,
+        fallback: fallback.or(systems),
         auto,
         message,
         url,
