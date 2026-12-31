@@ -279,11 +279,11 @@ pub fn run() {
             .as_deref()
             .and_then(winc_config::terminal_outputs_dir)
     {
-        let keep = (state.terminal_outputs())
-            .filter(|_| {
-                config.terminal_restore_session != Some(false)
-                    && config.terminal_restore_output != Some(false)
-            })
+        // 保持运行的终端的地址只随终端的恢复关闭。
+        let restore = config.terminal_restore_session != Some(false);
+        let output = restore && config.terminal_restore_output != Some(false);
+        let keep = (state.terminal_outputs().filter(|_| output))
+            .chain(state.kept_terminals().filter(|_| restore))
             .map(str::to_owned)
             .collect();
         app::terminal::output::prune_in_background(dir, keep);
@@ -631,7 +631,8 @@ fn open_launch_targets(editor: &mut Editor, args: &cli::Args, wait_for_pages: bo
     for target in local.filter(|t| !winc_backend::is_remote(&t.path)) {
         if args.add {
             let result = match &mut editor.workspace {
-                Some(workspace) => workspace.add_folder(&target.path).map(|_| ()),
+                Some(workspace) => (workspace.add_folder(&target.path))
+                    .map(|folder| workspace.choose_folders([folder])),
                 None => editor.open_folder(&target.path),
             };
             if let Err(e) = result {

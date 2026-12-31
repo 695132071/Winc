@@ -21,7 +21,7 @@ mod windows;
 
 static CONNECTIONS: RwLock<()> = RwLock::new(());
 
-pub(super) fn remote_test() -> RwLockReadGuard<'static, ()> {
+pub(in crate::app) fn remote_test() -> RwLockReadGuard<'static, ()> {
     let guard = CONNECTIONS
         .read()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -30,7 +30,7 @@ pub(super) fn remote_test() -> RwLockReadGuard<'static, ()> {
 }
 
 /// 在本进程内启动服务端并登记为到 `name` 的连接：该目标的虚拟路径指向本机的同名路径。
-pub(super) fn loopback(name: &str) -> winc_backend::Target {
+pub(in crate::app) fn loopback(name: &str) -> winc_backend::Target {
     // 对端在本进程内，没有服务进程的程序可以运行：搜索、列出文件改在对端的线程上进行。
     for (name, run) in winc_search::host::COMMANDS {
         remote::register_builtin(name, run);
@@ -76,7 +76,7 @@ fn connection_error_details_preserve_the_output_and_the_form() {
     app.overlays.form_dialog.as_mut().unwrap().error = Some(error.into());
     shoot_if_asked(&mut app, "ssh-error");
     let (_, details) = app.dialog_layout().error.unwrap();
-    app.click_form_dialog(details.x + 1.0, details.y + 1.0);
+    click(&mut app, (details.x + 1.0, details.y + 1.0));
     shoot_if_asked(&mut app, "ssh-details");
     assert!(app.alert_key(&winit::keyboard::Key::Character("c".into()), true));
     assert_eq!(app.clipboard.copied.as_deref(), Some(error));
