@@ -5,7 +5,7 @@
 
 use winc_core::text::Fields;
 
-use crate::{Token, TokenKind};
+use crate::{Token, TokenKind, TokenScope};
 
 /// 各列依次使用的着色类别，超过 6 列时从头循环。
 pub const COLUMN_KINDS: [TokenKind; 6] = [
@@ -31,7 +31,12 @@ pub fn column_tokens(
     let (mut at, mut start) = (Fields::new(open), 0);
     let push = |tokens: &mut Vec<Token>, start: usize, end: usize, kind: TokenKind| {
         if end > start {
-            tokens.push(Token { start, end, kind });
+            tokens.push(Token {
+                start,
+                end,
+                kind,
+                scope: TokenScope::PLAIN,
+            });
         }
     };
     for (i, &c) in chars.iter().enumerate() {

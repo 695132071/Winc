@@ -1,5 +1,7 @@
 //! 编辑器的词法范围与着色类别。
 
+use crate::TokenScope;
+
 /// [`Token`] 的类别，决定高亮使用主题中的哪种颜色。
 ///
 /// 类别按词法结构划分，主题可以把几种类别映射到同一种颜色。
@@ -76,6 +78,8 @@ pub struct Token {
     pub end: usize,
     /// 着色使用的类别。
     pub kind: TokenKind,
+    /// 主题可单独指定颜色的细分类别和所在的语言。
+    pub scope: TokenScope,
 }
 
 /// 类型命名角色要求首字符大写，且至少含一个小写字符。

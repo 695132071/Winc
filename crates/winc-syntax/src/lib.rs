@@ -18,6 +18,7 @@ mod limn_tokens;
 
 /// 注册和管理运行时语言。
 pub mod runtime;
+mod scope;
 pub use runtime::{LanguageRegistry, LanguageStatus};
 
 pub use limn_cache::{highlight_block, highlight_typst_code};
@@ -35,11 +36,13 @@ pub use lang::{
     unrecognized_extension,
 };
 pub use lexer::{Token, TokenKind};
+pub use scope::{LanguageKey, TokenScope, semantic_kind, token_class};
 
 /// 一个文档的词法缓存。
 #[derive(Debug, Clone)]
 pub struct Highlighter {
     language: &'static Language,
+    key: LanguageKey,
     rules: &'static Language,
     cache: Option<Box<limn_cache::Cache>>,
     runtime: Option<Box<Runtime>>,
@@ -79,6 +82,7 @@ impl Highlighter {
         });
         Self {
             language,
+            key: LanguageKey::of(language.id),
             rules,
             cache,
             runtime,
@@ -89,6 +93,7 @@ impl Highlighter {
     pub fn with_runtime(language: &'static Language, registry: LanguageRegistry, id: &str) -> Self {
         Self {
             language,
+            key: LanguageKey::of(language.id),
             rules: language,
             cache: None,
             runtime: Some(Box::new(Runtime {
@@ -135,6 +140,11 @@ impl Highlighter {
     /// 返回创建时传入的语言规则。
     pub fn language(&self) -> &'static Language {
         self.language
+    }
+
+    /// 返回语言的编号，供其他来源的记号按同一语言着色。
+    pub fn language_key(&self) -> LanguageKey {
+        self.key
     }
 
     /// 检查词法缓存是否已使用指定的运行时注册表。
@@ -244,7 +254,7 @@ impl Highlighter {
     fn known_tokens_for(&self, line: usize, out: &mut Vec<Token>, read: limn_cache::Read) -> bool {
         out.clear();
         self.current_cache()
-            .is_none_or(|cache| cache.read(line, out, read).is_some())
+            .is_none_or(|cache| cache.read(line, out, read, self.key).is_some())
     }
 
     /// 按需分析第 `line` 行，将行内着色范围写入 `out`。
@@ -272,7 +282,7 @@ impl Highlighter {
         // 直接读取 prepare 刚补齐的缓存。分析中遇到的嵌入语言会在后台开始编译，编译完成时注册表
         // 版本号增加，此时缓存仍是本次分析的结果，下次分析时再按新版本重建。
         if let Some(cache) = &self.cache {
-            cache.read(line, out, read);
+            cache.read(line, out, read, self.key);
         }
     }
 
