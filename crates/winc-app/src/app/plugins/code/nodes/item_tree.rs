@@ -137,9 +137,6 @@ impl<'j> Items<'_, '_, 'j> {
         if !push_spans(&mut rich, list, MAX_ITEM_TEXT, false) && self.reader.strict {
             self.reader.dropped += 1;
         }
-        for span in &mut rich.spans {
-            span.style.link = None;
-        }
         (rich.text, rich.spans.into())
     }
 
