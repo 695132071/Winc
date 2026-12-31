@@ -113,7 +113,8 @@ pub(crate) fn each_from(
 
 /// 含有嵌入代码的语言按名称查找嵌入区域的规则。
 pub(crate) fn registry(language: &Language) -> Option<&'static limn::Registry> {
-    (markup::embeds(language) || language.id == "php").then(limn::lang::all)
+    (markup::embeds(language) || matches!(language.id, "php" | "ruby" | "shell" | "perl"))
+        .then(limn::lang::all)
 }
 
 /// 把 `scan` 给出的 limn 范围转换成编辑器的着色范围，`first` 之前的范围只用于推算状态。
