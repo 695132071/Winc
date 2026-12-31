@@ -205,13 +205,39 @@ pub(in crate::app) struct CommitTool {
     project: Option<String>,
 }
 
+/// 提交前单个文件的工具选择结果。
+pub(in crate::app) enum CommitPlan {
+    /// 使用外部命令工具执行。
+    Cli(Box<Plan>, Duration),
+    /// 交由运行中的语言服务器执行 `textDocument/formatting`。
+    Lsp,
+    /// 没有可用工具或尚未允许运行项目工具，跳过该步。
+    Skip,
+}
+
 impl CommitTool {
+    /// 返回该工具对应的语言 ID。
+    pub(in crate::app) fn language_id(&self) -> &'static str {
+        self.language.id
+    }
+
+    /// 返回是否显式配置了外部命令（用户设置或项目设置）。
+    pub(in crate::app) fn has_configured(&self) -> bool {
+        self.configured.is_some()
+    }
+
+    /// 返回该步骤是否为格式化（而非修复）。
+    pub(in crate::app) fn is_format(&self) -> bool {
+        self.task == Task::Format
+    }
+
     /// 选择提交前修复或格式化文件 `path` 的工具；没有可用的工具、或需要先征得用户同意时返回
-    /// `None`，该文件不做这一步。
+    /// [`CommitPlan::Skip`]，该文件不做这一步。
     ///
     /// 尚未允许运行的项目工具或项目命令跳过，提交途中不弹出询问；用户此前的选择取自 `state`。
-    /// 提供工具的插件需要的程序用 `formatter` 查找，找不到时同样跳过。`root` 是打开的目录。
-    /// 逐级检查项目中的文件，应在后台线程调用。
+    /// 未配置外部命令且提供了运行中的语言服务器 `lsp` 时，若项目中没有其他工具的迹象（或迹象
+    /// 与服务器自身对应），返回 [`CommitPlan::Lsp`]。提供工具的插件需要的程序用 `formatter`
+    /// 查找，找不到时同样跳过。`root` 是打开的目录。逐级检查项目中的文件，应在后台线程调用。
     pub(in crate::app) fn plan(
         &self,
         survey: &mut Survey,
@@ -219,28 +245,47 @@ impl CommitTool {
         path: &Path,
         root: Option<&Path>,
         state: &winc_config::State,
-    ) -> Option<(Plan, Duration)> {
+        lsp: Option<(
+            &crate::app::lsp::ServerKey,
+            &[std::sync::Arc<winc_config::plugin::Server>],
+        )>,
+    ) -> CommitPlan {
         let bins = self.bins.as_deref();
         let needs = self.needs.as_deref().unwrap_or_default();
         if tool_missing(formatter, (path, root), needs, bins).is_some() {
-            return None;
+            return CommitPlan::Skip;
         }
         let configured = self.configured.as_deref();
-        let mut plan = match configured {
-            Some(command) if self.plugin => {
-                survey.plan_plugin(self.task, self.language, path, root, command, bins)
+        let mut plan = if self.task == Task::Format
+            && configured.is_none()
+            && let Some((server, known)) = lsp
+        {
+            let Ok(plan) = survey.plan(Task::Format, self.language, path, root, None) else {
+                return CommitPlan::Lsp;
+            };
+            if !plan.has_sign() || lsp::runs_tool(known, &server.name(), &plan.tool()) {
+                return CommitPlan::Lsp;
             }
-            _ => survey.plan(self.task, self.language, path, root, configured),
-        }
-        .ok()?;
+            plan
+        } else {
+            let Ok(plan) = (match configured {
+                Some(command) if self.plugin => {
+                    survey.plan_plugin(self.task, self.language, path, root, command, bins)
+                }
+                _ => survey.plan(self.task, self.language, path, root, configured),
+            }) else {
+                return CommitPlan::Skip;
+            };
+            plan
+        };
         if let Some(approval) = approval(&plan, root, self.project.as_deref()) {
             match approval.choice(state) {
                 Some(true) => {}
                 Some(false) if approval.searchable => plan.use_system(),
-                _ => return None,
+                _ => return CommitPlan::Skip,
             }
         }
-        Some((plan, TIMEOUT))
+        CommitPlan::Cli(Box::new(plan), TIMEOUT)
     }
 }
 

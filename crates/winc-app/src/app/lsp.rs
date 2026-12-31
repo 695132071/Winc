@@ -416,6 +416,118 @@ impl App {
         Rc::clone(&self.link.shared.lsp)
     }
 
+    /// 返回可用于格式化磁盘文件 `path`（语言 `language`）的已运行、支持格式化的服务器键。
+    ///
+    /// 优先使用该文件已关联的服务器；未打开时从本窗口正在使用、根目录包含 `path` 且支持该语言的
+    /// 服务器中选择根目录最长（最具体）的一个。
+    pub(in crate::app) fn commit_lsp_format_server(
+        &self,
+        path: &Path,
+        language: &str,
+    ) -> Option<ServerKey> {
+        let doc_path = self.editor.document_path(path);
+        if let Some(doc) = self
+            .editor
+            .documents
+            .iter()
+            .find(|d| d.path.as_deref() == Some(doc_path.as_path()) && !d.in_provisional())
+            && let Some(key) = self.lsp_find_in(doc.id, |key, caps| {
+                caps.interactive.formatting.then(|| key.clone())
+            })
+        {
+            return Some(key);
+        }
+        let owner = self.lsp_owner();
+        let known = self.lsp_servers();
+        let commands = self.config.lsp_commands.get(language);
+        let hub = self.lsp_hub();
+        let hub = hub.borrow();
+        hub.servers()
+            .filter(|(key, server)| {
+                if !server.live() || !hub.uses(key, owner) || !path.starts_with(&key.root) {
+                    return false;
+                }
+                if !server
+                    .caps
+                    .as_ref()
+                    .is_some_and(|caps| caps.interactive.formatting)
+                {
+                    return false;
+                }
+                let name = key.name();
+                known.for_language(language).any(|s| s.name == name)
+                    || commands.is_some_and(|cmds| {
+                        cmds.iter().any(|cmd| {
+                            winc_config::split_tool_command(&cmd.line, None)
+                                .ok()
+                                .and_then(|args| args.into_iter().next())
+                                .is_some_and(|program| {
+                                    winc_config::plugin::server_name(Path::new(&program)) == name
+                                })
+                        })
+                    })
+            })
+            .max_by_key(|(key, _)| key.root.components().count())
+            .map(|(key, _)| key.clone())
+    }
+
+    /// 检查服务器 `key` 上 `uri` 的归属，并在需要时临时打开文件后发起 `textDocument/formatting`。
+    ///
+    /// 返回 `(wake, request_id, encoding, temp_open)`；若服务器已不可用或 URI 已被其他窗口占用则
+    /// 返回 `None`。
+    pub(in crate::app) fn commit_lsp_format_send(
+        &mut self,
+        key: &ServerKey,
+        uri: String,
+        language_id: String,
+        text: ropey::Rope,
+        options: winc_lsp::Formatting,
+        reuse_open: impl FnOnce(Option<&winc_editor::Document>) -> bool,
+    ) -> Option<(u64, winc_lsp::RequestId, winc_lsp::PositionEncoding, bool)> {
+        let owner = self.lsp_owner();
+        let existing_owner = self.lsp_hub().borrow().owner(key, &uri);
+        let temp_open = match existing_owner {
+            Some((o, doc_id)) if o == owner => {
+                self.sync_lsp_documents();
+                if !reuse_open(self.editor.document(doc_id)) {
+                    return None;
+                }
+                false
+            }
+            Some(_) => return None,
+            None => true,
+        };
+        let hub = self.lsp_hub();
+        let mut hub = hub.borrow_mut();
+        let (wake, encoding) = {
+            let server = hub.get(key)?;
+            if !server.live() {
+                return None;
+            }
+            let caps = server.caps.as_ref()?;
+            if !caps.interactive.formatting {
+                return None;
+            }
+            (server.wake, caps.encoding)
+        };
+        if temp_open {
+            hub.temp_open(key, uri.clone(), language_id, text)?;
+        }
+        let request = winc_lsp::Request::Interactive(winc_lsp::InteractiveRequest::Format(options));
+        let Some(request_id) = hub.request(key, owner, uri.clone(), 0, request) else {
+            if temp_open {
+                hub.temp_close(key, wake, &uri);
+            }
+            return None;
+        };
+        Some((wake, request_id, encoding, temp_open))
+    }
+
+    /// 关闭提交前格式化为未打开文件发起的临时 `didOpen`。
+    pub(in crate::app) fn commit_lsp_format_close(&self, key: &ServerKey, wake: u64, uri: &str) {
+        self.lsp_hub().borrow_mut().temp_close(key, wake, uri);
+    }
+
     /// 向服务器 `key` 的 LSP 日志追加一行客户端诊断说明。
     pub(in crate::app) fn lsp_append_log(&self, key: &ServerKey, message: String) {
         self.lsp_hub().borrow_mut().append_log(key, message);
