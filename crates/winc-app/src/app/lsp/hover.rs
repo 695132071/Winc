@@ -78,13 +78,18 @@ struct Answer {
     providers: Option<Vec<(Arc<str>, u64)>>,
     /// 当前正在等待的插件请求。
     asked: Option<plugin::Asked>,
-    /// 插件转换后的行，代替 `lines` 显示。
-    shown: Option<Vec<HoverLine>>,
+    /// 给出当前说明的插件进程启动序号及其显示的行。
+    shown: Option<(u64, Vec<HoverLine>)>,
     /// 该应答在合并后的行列表中的结束位置，不含此位置。
     end: usize,
 }
 
 impl HoverState {
+    /// 插件自行提供的说明在所有服务器的应答之后。
+    fn has_offer(&self) -> bool {
+        self.answers.last().is_some_and(|a| a.wake == OFFERED)
+    }
+
     /// 只显示每段文字的第一份应答，保留重复项供前面的服务器退出后使用。
     fn merge(&mut self) {
         self.lines.clear();
@@ -92,7 +97,7 @@ impl HoverState {
             let (earlier, rest) = self.answers.split_at_mut(i);
             let answer = &mut rest[0];
             if let Some(lines) = &answer.lines
-                && let shown = answer.shown.as_ref().unwrap_or(lines)
+                && let shown = answer.shown.as_ref().map_or(lines, |(_, shown)| shown)
                 && !shown.is_empty()
                 && (lines.is_empty()
                     || !earlier
@@ -344,6 +349,16 @@ impl App {
     /// 指针在诊断卡片或说明卡片上时保留已有的说明，不重新查询：说明与诊断合并在诊断卡片中
     /// 显示，移入卡片后可以滚动和选择其中的文字。
     pub(super) fn lsp_hover_tick(&mut self, now: Instant, hover: bool) -> Option<Instant> {
+        let hover = hover || self.lsp.boxes.shown() || self.hover_offered();
+        if !hover {
+            // 最后一个提供说明的插件退出后，指针不再触发查询，也要收起它留下的卡片。
+            if self.lsp.hover.anchor.is_some() && self.lsp.hover.has_offer() {
+                self.dismiss_lsp_hover();
+            }
+            if self.config.preview_images_on_hover != Some(true) {
+                return None;
+            }
+        }
         if matches!(self.pointer.hover, crate::app::Hover::LspDiagnostic(_))
             && self.lsp_in_pointer_card()
         {
@@ -522,11 +537,11 @@ impl App {
             at,
             word,
         };
-        if self.lsp.hover.anchor == Some(anchor) {
+        let offered = self.code_hover_providers(doc).next().is_some();
+        if self.lsp.hover.anchor == Some(anchor) && self.lsp.hover.has_offer() == offered {
             self.ask_hover_plugins();
             return;
         }
-        let offered = !self.code_hover_providers(doc).is_empty();
         self.dismiss_lsp_hover();
         let servers = || {
             self.lsp.keys(anchor.doc).filter_map(|key| {
@@ -784,7 +799,7 @@ impl App {
         if doc.revision != anchor.revision
             || !(doc.lsp_attached()
                 || self.lsp.hover.command.is_some()
-                || self.lsp.hover.answers.iter().any(|a| a.wake == OFFERED))
+                || self.lsp.hover.has_offer())
             || self.lsp.hover.lines.is_empty()
             || (anchor.word.is_some() && !self.cursor_inside())
         {

@@ -236,7 +236,7 @@ impl App {
                 | Request::ScrollEditor(_))
         ) || matches!(
             method,
-            "winc/lspRequest" | "winc/lspServers" | "winc/restartLanguageServer"
+            language::REQUEST | language::SERVERS | language::RESTART
         );
         let result = match request {
             Err(reason) => Err(Failure::Params(reason)),

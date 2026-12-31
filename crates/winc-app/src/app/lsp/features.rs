@@ -490,7 +490,6 @@ impl App {
             highlights |= caps.interactive.highlights;
             None::<()>
         });
-        hover |= self.lsp.boxes.shown() || self.hover_offered();
         if let Some(id) = self.code_box_document() {
             (signature, completion) = (false, false);
             self.lsp_find_in(id, |_, caps| {
@@ -510,9 +509,7 @@ impl App {
             || self.manifest_active()
             || self.completion_plugin_declared()
             || self.lsp.completion.active();
-        let a = (hover || self.config.preview_images_on_hover == Some(true))
-            .then(|| self.lsp_hover_tick(now, hover))
-            .flatten();
+        let a = self.lsp_hover_tick(now, hover);
         let b = signature.then(|| self.lsp_signature_tick(now)).flatten();
         let c = completion_active
             .then(|| self.lsp_completion_tick(now))
@@ -561,6 +558,15 @@ impl App {
         id: DocumentId,
         mut f: impl FnMut(&ServerKey, &Capabilities) -> Option<R>,
     ) -> Option<R> {
+        self.find_attached_lsp(id, |key, caps, _| f(key, caps))
+    }
+
+    /// 只访问本窗口已向服务器登记的文档，同时提供登记时的 URI。
+    fn find_attached_lsp<R>(
+        &self,
+        id: DocumentId,
+        mut f: impl FnMut(&ServerKey, &Capabilities, &str) -> Option<R>,
+    ) -> Option<R> {
         let hub = self.link.shared.lsp.borrow();
         if !hub.running() {
             return None;
@@ -570,7 +576,7 @@ impl App {
             let server = hub.get(key).filter(|server| !server.stopping)?;
             let sent = self.lsp.sessions.get(key)?.documents.get(&doc.id)?;
             doc.lsp_attached_to(sent.server).then_some(())?;
-            f(key, server.caps.as_deref()?)
+            f(key, server.caps.as_deref()?, &sent.uri)
         })
     }
 

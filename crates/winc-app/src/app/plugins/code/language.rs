@@ -1,8 +1,8 @@
 //! 代码插件使用 Winc 已为文档运行的语言服务器：`winc/lspServers` 列出文档关联的服务器，
-//! `winc/lspRequest` 向其中一个发出任意方法的请求。
+//! `winc/restartLanguageServer` 重启这些服务器，`winc/lspRequest` 向其中一个转发请求。
 //!
-//! 请求在服务器应答、出错、超时或服务器退出后才应答插件。文档的修改由 Winc 同步，插件不能经此
-//! 发送生命周期和文档同步方法。
+//! 服务器应答、出错、超时或退出后，Winc 才将转发结果交给插件。文档修改由 Winc 同步，
+//! 插件不能转发生命周期和文档同步方法。
 
 use std::collections::BTreeMap;
 
@@ -25,8 +25,12 @@ pub(super) const MAX_RESULT: usize = 4 << 20;
 const GRACE: Duration = Duration::from_secs(5);
 /// 请求时限的毫秒数，在 `winc/initialize` 中告知插件。
 pub(super) const TIMEOUT_MS: usize = WORKSPACE_REQUEST_TIMEOUT.as_millis() as usize;
-/// 请求 `winc/lspRequest` 的方法名。
-const REQUEST: &str = "winc/lspRequest";
+/// 列出文档关联的语言服务器。
+pub(super) const SERVERS: &str = "winc/lspServers";
+/// 重启文档关联的语言服务器。
+pub(super) const RESTART: &str = "winc/restartLanguageServer";
+/// 向文档关联的语言服务器转发请求。
+pub(super) const REQUEST: &str = "winc/lspRequest";
 
 /// 发给服务器的参数。浮点数不会是 `NaN`，可以按相等比较。
 #[derive(Debug, Clone, PartialEq)]
@@ -34,7 +38,7 @@ pub(super) struct Params(BTreeMap<String, Json>);
 
 impl Eq for Params {}
 
-/// `winc/lspServers`、`winc/lspRequest` 与 `winc/getSymbols` 的参数。
+/// 插件查询文档符号或使用文档语言服务器的请求。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum LanguageRequest {
     /// 列出文档关联的服务器。
@@ -132,21 +136,23 @@ fn allowed_lsp_method(method: &str) -> bool {
     )
 }
 
+/// 读取语言服务器请求 `method` 指定的文档标识。
+fn document_id(params: &Json, method: &'static str) -> Result<u64, Reason> {
+    integer(params.get("document"), 0.0, MAX_INTEGER).ok_or(Reason::BadParams {
+        method,
+        field: "document",
+    })
+}
+
 /// 读取 `winc/lspServers` 的参数。
 pub(super) fn servers(params: &Json) -> Result<Request, Reason> {
-    let document = integer(params.get("document"), 0.0, MAX_INTEGER).ok_or(Reason::BadParams {
-        method: "winc/lspServers",
-        field: "document",
-    })?;
+    let document = document_id(params, SERVERS)?;
     Ok(Request::Language(LanguageRequest::Servers { document }))
 }
 
 /// 读取 `winc/restartLanguageServer` 的参数。
 pub(super) fn restart(params: &Json) -> Result<Request, Reason> {
-    let document = integer(params.get("document"), 0.0, MAX_INTEGER).ok_or(Reason::BadParams {
-        method: "winc/restartLanguageServer",
-        field: "document",
-    })?;
+    let document = document_id(params, RESTART)?;
     Ok(Request::Language(LanguageRequest::Restart { document }))
 }
 
@@ -156,8 +162,7 @@ pub(super) fn forward(params: &Json) -> Result<Request, Reason> {
         method: REQUEST,
         field,
     };
-    let document =
-        integer(params.get("document"), 0.0, MAX_INTEGER).ok_or_else(|| bad("document"))?;
+    let document = document_id(params, REQUEST)?;
     let revision =
         integer(params.get("revision"), 0.0, MAX_INTEGER).ok_or_else(|| bad("revision"))?;
     let method = (params.get("method").and_then(Json::as_str))
@@ -231,14 +236,26 @@ impl App {
         (received, receipt): (Instant, &Receipt),
     ) -> Result<(), Failure> {
         let document = DocumentId(request.document());
-        let generation = self.language_followed(plugin, document)?;
+        let doc = self
+            .editor
+            .document(document)
+            .filter(|doc| text_document(doc))
+            .ok_or(Failure::Changed)?;
+        let process = self
+            .plugins
+            .as_ref()
+            .and_then(|p| p.code.running.get(plugin))
+            .filter(|process| process.tracks_document(doc))
+            .ok_or(Failure::Changed)?;
+        let generation = process.generation;
         let (revision, method_name, params, server) = match request {
             LanguageRequest::Servers { .. } => {
                 let list = (self.lsp_attached(document).into_iter())
                     .map(|server| {
+                        let encoding = server.encoding_name();
                         Json::object([
-                            ("name", Json::String(server.name.clone())),
-                            ("encoding", Json::String(server.encoding_name().to_owned())),
+                            ("name", Json::String(server.name)),
+                            ("encoding", Json::String(encoding.to_owned())),
                         ])
                     })
                     .collect();
@@ -251,7 +268,7 @@ impl App {
                 if !self.code_has_permission(plugin, &Permission::Commands) {
                     return Err(Failure::Denied);
                 }
-                let restarted = self.restart_running_lsp(document);
+                let restarted = self.restart_attached_lsp(document);
                 let result = Json::object([("restarted", Json::Bool(restarted))]);
                 let receipt = Some(receipt.clone());
                 self.code_session_answer(plugin, id.clone(), method, Ok(result), receipt);
@@ -268,14 +285,9 @@ impl App {
                 ..
             } => (revision, method, params, server),
         };
-        let current = (self.editor.document(document))
-            .is_some_and(|doc| doc.revision == revision && !doc.in_provisional());
-        if !current {
+        if doc.revision != revision || doc.in_provisional() {
             return Err(Failure::Changed);
         }
-        let process = (self.plugins.as_ref())
-            .and_then(|p| p.code.running.get(plugin))
-            .ok_or(Failure::Changed)?;
         if process.lsp.items.len() >= MAX_CALLS {
             return Err(Failure::Busy);
         }
@@ -286,13 +298,10 @@ impl App {
         if is_exec && !granted {
             return Err(Failure::NoInteraction);
         }
-        let servers = self.lsp_attached(document);
-        let chosen = match &server {
-            Some(name) => servers.iter().find(|attached| attached.name == *name),
-            None => servers.first(),
-        };
-        let server = chosen
-            .cloned()
+        let server = self
+            .lsp_attached(document)
+            .into_iter()
+            .find(|attached| server.as_ref().is_none_or(|name| attached.name == *name))
             .ok_or(Failure::Params(Reason::NoLspServer))?;
         let params = with_document_uri(params, &method_name, &server.uri)
             .ok_or(Failure::Params(Reason::BadParams {
@@ -333,18 +342,6 @@ impl App {
             process.edit_grant = None;
         }
         Ok(())
-    }
-
-    /// 插件 `plugin` 跟踪着文档 `document` 时返回插件进程的启动序号，否则按文档已变化处理。
-    fn language_followed(&self, plugin: &str, document: DocumentId) -> Result<u64, Failure> {
-        let process = (self.plugins.as_ref())
-            .and_then(|p| p.code.running.get(plugin))
-            .filter(|process| process.followed.contains_key(&document))
-            .ok_or(Failure::Changed)?;
-        (self.editor.document(document))
-            .filter(|doc| text_document(doc) && doc.plugin_attached(process.generation))
-            .ok_or(Failure::Changed)?;
-        Ok(process.generation)
     }
 
     /// 服务器对插件 `plugin` 的请求 `call`（进程的启动序号与请求序号）给出了 `result`：应答

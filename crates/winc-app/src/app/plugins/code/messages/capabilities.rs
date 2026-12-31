@@ -549,12 +549,12 @@ pub(in crate::app::plugins::code) fn capabilities() -> Json {
                 ("winc/getSecret", "key value"),
                 ("winc/showTerminal", "id"),
                 ("winc/closeTerminal", "id"),
-                ("winc/lspServers", "document servers.name servers.encoding"),
+                (language::SERVERS, "document servers.name servers.encoding"),
                 (
-                    "winc/lspRequest",
+                    language::REQUEST,
                     "document revision method params server result encoding",
                 ),
-                ("winc/restartLanguageServer", "document restarted"),
+                (language::RESTART, "document restarted"),
                 ("winc/runCommand", "command ran"),
                 ("winc/sendKeys", "keys"),
                 (
