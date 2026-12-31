@@ -1,4 +1,5 @@
-//! 远端工作区按住 `Ctrl`/`Cmd` 悬停在标识符上时，预取定义位置及未打开的目标文件。
+//! 远端工作区按住 `Ctrl`/`Cmd` 悬停在标识符上时，预取定义位置及未打开的目标文件。字符串中的
+//! 名字在本机也预取，有定义时才显示为链接。
 //!
 //! 悬停稳定 [`PREFETCH_DELAY`] 后在后台发出 `textDocument/definition`；结果只有一处且目标
 //! 文件尚未打开时，同时在后台读取目标文件。用户随后点击时直接复用已取得的结果和文件内容；
@@ -31,6 +32,8 @@ pub(super) struct PrefetchKey {
     pub(super) from: usize,
     /// 标识符终点（字符偏移，不含）。
     pub(super) to: usize,
+    /// 标识符是否在字符串中。
+    pub(super) quoted: bool,
 }
 
 impl PrefetchKey {
@@ -41,11 +44,19 @@ impl PrefetchKey {
             revision: link.revision,
             from: link.from,
             to: link.to,
+            quoted: link.quoted,
         })
     }
 
     fn matches(&self, doc: DocumentId, revision: u64, pos: usize) -> bool {
         self.doc == doc && self.revision == revision && (self.from..=self.to).contains(&pos)
+    }
+
+    /// `other` 是否位于同一版本文档中本预取的范围之内。
+    fn covers(&self, other: &Self) -> bool {
+        (self.doc, self.revision) == (other.doc, other.revision)
+            && self.from <= other.from
+            && other.to <= self.to
     }
 }
 
@@ -157,6 +168,8 @@ impl Drop for PrefetchedFile {
 /// 悬停定义预取的状态机。
 #[derive(Default)]
 pub(super) struct Prefetch {
+    /// 鼠标下的名字，不变时不重复预取。
+    target: Option<PrefetchKey>,
     /// 正在等待 [`PREFETCH_DELAY`] 到期的悬停位置。
     pending: Option<(PrefetchKey, Instant)>,
     /// 当前已发出或已完成的一次预取。
@@ -192,6 +205,7 @@ impl Prefetch {
     }
 
     pub(super) fn clear(&mut self) {
+        self.target = None;
         self.pending = None;
         self.state = PrefetchState::Idle;
     }
@@ -203,27 +217,48 @@ impl Prefetch {
 
 impl App {
     fn can_prefetch_definition(&self, key: PrefetchKey) -> bool {
-        self.editor.active().is_some_and(|doc| {
-            doc.id == key.doc
-                && doc.revision == key.revision
+        self.editor.document(key.doc).is_some_and(|doc| {
+            doc.revision == key.revision
                 && doc.lsp_attached()
-                && doc.path.as_deref().is_some_and(winc_backend::is_remote)
+                && (key.quoted || doc.path.as_deref().is_some_and(winc_backend::is_remote))
         })
     }
 
-    /// 鼠标下链接变化时更新定义预取：仅对已接入语言服务器的远端文档启用。
-    pub(in crate::app) fn update_definition_prefetch(&mut self) {
-        let next = self
-            .pointer
-            .link
-            .as_ref()
+    /// 返回可以显示的链接：字符串中的名字要求预取已找到定义，范围采用服务器给出的来源范围。
+    pub(in crate::app) fn confirmed_link(&self, link: TextLink) -> Option<TextLink> {
+        if !link.quoted {
+            return Some(link);
+        }
+        let wanted = PrefetchKey::from_link(&link)?;
+        match &self.lsp.prefetch.state {
+            PrefetchState::Ready { key, locations, .. }
+                if !locations.is_empty() && key.covers(&wanted) =>
+            {
+                Some(TextLink {
+                    from: key.from,
+                    to: key.to,
+                    ..link
+                })
+            }
+            _ => None,
+        }
+    }
+
+    /// 鼠标下的名字变化时更新定义预取：只用于已接入语言服务器的文档，本机文档只预取字符串中的
+    /// 名字。
+    pub(in crate::app) fn update_definition_prefetch(&mut self, link: Option<&TextLink>) {
+        let next = link
             .and_then(PrefetchKey::from_link)
             .filter(|&key| self.can_prefetch_definition(key));
+        if self.lsp.prefetch.target == next {
+            return;
+        }
         let Some(key) = next else {
             self.clear_definition_prefetch();
             return;
         };
-        if self.lsp.prefetch.current_key() == Some(key)
+        self.lsp.prefetch.target = next;
+        if (self.lsp.prefetch.current_key()).is_some_and(|current| current.covers(&key))
             || self
                 .lsp
                 .prefetch
@@ -233,6 +268,7 @@ impl App {
             return;
         }
         self.lsp.prefetch.clear();
+        self.lsp.prefetch.target = next;
         self.lsp.prefetch.pending = Some((key, Instant::now() + PREFETCH_DELAY));
     }
 
@@ -243,9 +279,8 @@ impl App {
 
     /// 推进悬停预取计时器：到期后发出 `textDocument/definition` 请求。
     pub(super) fn lsp_prefetch_tick(&mut self, now: Instant) -> Option<Instant> {
-        let active = self.editor.active().map(|doc| (doc.id, doc.revision));
         if let Some(current) = self.lsp.prefetch.current_key()
-            && active != Some((current.doc, current.revision))
+            && !self.can_prefetch_definition(current)
         {
             self.lsp.prefetch.clear();
         }
@@ -301,14 +336,20 @@ impl App {
         let Ok(Response::Definition(mut locations)) = result else {
             return;
         };
-        // 文档已切换或已修改时丢弃过期结果。
-        if !self
-            .editor
-            .active()
-            .is_some_and(|doc| doc.id == key.doc && doc.revision == key.revision)
-        {
+        // 文档已关闭或已修改时丢弃过期结果。
+        let Some(doc) = (self.editor.document(key.doc)).filter(|doc| doc.revision == key.revision)
+        else {
             return;
-        }
+        };
+        let origin = locations.first().and_then(|location| {
+            let range = encoding.char_range(doc.text().rope()?, location.origin?)?;
+            (range.start <= key.from && key.to <= range.end).then_some(range)
+        });
+        let key = origin.map_or(key, |range| PrefetchKey {
+            from: range.start,
+            to: range.end,
+            ..key
+        });
         dedup_locations(&mut locations);
         let file = (locations.len() == 1)
             .then(|| self.prefetch_target_file(&server, &locations[0]))
@@ -321,6 +362,9 @@ impl App {
             locations,
             file,
         };
+        if key.quoted {
+            self.update_text_link();
+        }
     }
 
     /// 当唯一定义位于未打开的远端文件时，在后台预取文件内容。

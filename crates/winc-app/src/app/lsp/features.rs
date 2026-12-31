@@ -251,6 +251,7 @@ impl Feature {
             }
             | Self::Signature
             | Self::Navigate { .. }
+            | Self::PrefetchDefinition(_)
             | Self::Symbols
             | Self::Folding => Mode::One { retry: true },
             _ => Mode::One { retry: false },

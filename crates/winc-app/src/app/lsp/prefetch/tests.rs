@@ -55,6 +55,7 @@ fn prefetched_definition_and_file_open_immediately_on_click() {
         revision,
         from: 14,
         to: 20,
+        quoted: false,
     };
     let uri = winc_editor::shell::lsp_uri(&dest).unwrap();
     let range = Range {
@@ -118,6 +119,7 @@ fn clearing_prefetch_cancels_inflight_read_and_drops_stale_reply() {
         revision: 1,
         from: 0,
         to: 4,
+        quoted: false,
     };
     app.lsp.prefetch.state = PrefetchState::Ready {
         key,
