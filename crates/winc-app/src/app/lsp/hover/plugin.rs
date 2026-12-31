@@ -1,4 +1,5 @@
-//! 代码插件转换悬停说明：先显示服务器的原文，插件应答后就地替换。卡片收起时取消未应答的请求。
+//! 代码插件转换悬停说明：先显示服务器的原文，插件应答后就地替换。服务器都没有说明时以空内容
+//! 询问插件，由插件自行给出说明。卡片收起时取消未应答的请求。
 
 use super::*;
 
@@ -29,7 +30,22 @@ impl Answer {
     }
 }
 
+impl HoverState {
+    /// 是否每台服务器都已应答且没有说明。
+    fn undescribed(&self) -> bool {
+        self.answers
+            .iter()
+            .filter(|a| a.wake != NOTES && a.wake != OFFERED)
+            .all(|a| a.failed || a.lines.as_ref().is_some_and(Vec::is_empty))
+    }
+}
+
 impl App {
+    /// 是否有插件可以给出当前文档的悬停说明。
+    pub(in crate::app::lsp) fn hover_offered(&self) -> bool {
+        (self.editor.active()).is_some_and(|doc| !self.code_hover_providers(doc).is_empty())
+    }
+
     /// 悬停位置仍属于当前文档版本时返回该文档。
     fn hover_document(&self) -> Option<&Document> {
         let anchor = self.lsp.hover.anchor?;
@@ -37,20 +53,26 @@ impl App {
             .filter(|d| d.revision == anchor.revision)
     }
 
-    /// 只转换实际显示的说明。重新打开相同位置时，仅在插件启停或上次转换被打断后重新转换。
+    /// 只转换实际显示的说明，服务器都没有说明时请插件给出。重新打开相同位置时，仅在插件启停或
+    /// 上次转换被打断后重新询问。
     pub(super) fn ask_hover_plugins(&mut self) {
         let Some(doc) = self.hover_document() else {
             return;
         };
         let providers = self.code_hover_providers(doc);
+        let undescribed = self.lsp.hover.undescribed();
         let mut changed = false;
         for i in 0..self.lsp.hover.answers.len() {
             let (earlier, rest) = self.lsp.hover.answers.split_at_mut(i);
             let answer = &mut rest[0];
-            if answer.contents.is_empty()
-                || answer.providers.as_ref() == Some(&providers)
-                || earlier.last().is_some_and(|a| a.end == answer.end)
-            {
+            let hidden = match answer.wake {
+                OFFERED => !undescribed,
+                _ => {
+                    answer.contents.is_empty()
+                        || earlier.last().is_some_and(|a| a.end == answer.end)
+                }
+            };
+            if hidden || answer.providers.as_ref() == Some(&providers) {
                 continue;
             }
             let cancel = answer.cancel();

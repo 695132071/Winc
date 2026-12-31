@@ -490,7 +490,7 @@ impl App {
             highlights |= caps.interactive.highlights;
             None::<()>
         });
-        hover |= self.lsp.boxes.shown();
+        hover |= self.lsp.boxes.shown() || self.hover_offered();
         if let Some(id) = self.code_box_document() {
             (signature, completion) = (false, false);
             self.lsp_find_in(id, |_, caps| {
@@ -1212,6 +1212,8 @@ impl App {
             Feature::Hover => {
                 if let Ok(Response::Hover(hover)) = result {
                     self.lsp_hover_result(wake, encoding, hover);
+                } else {
+                    self.lsp_hover_failed(wake);
                 }
             }
 
