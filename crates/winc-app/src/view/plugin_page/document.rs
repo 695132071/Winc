@@ -108,13 +108,11 @@ pub(super) fn draw(
             ui_text_small(frame, app, r.x + 8., r, label, p.error, clip);
         });
     }
-    if let Some((thumb, look)) = paint
+    let vertical = paint
         .bars
-        .show(app, Some((id, false)), area, clip, scroll, max)
-    {
+        .show(app, Some((id, false)), area, clip, scroll, max);
+    let horizontal = paint.bars.show_across(app, id, clip, across);
+    for (thumb, look) in [vertical, horizontal].into_iter().flatten() {
         frame.within(clip, |frame| draw_thumb(frame, &p, thumb, look));
-    }
-    if let Some((thumb, look)) = paint.bars.show_across(app, id, clip, across) {
-        draw_thumb(frame, &p, thumb, look);
     }
 }
