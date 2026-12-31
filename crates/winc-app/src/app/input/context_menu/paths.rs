@@ -629,7 +629,7 @@ mod tests {
     #[test]
     fn copy_reference_prefixes_extra_folders_and_respects_separator() {
         let dir = tempfile::tempdir().unwrap();
-        let base = dir.path().canonicalize().unwrap();
+        let base = winc_config::files::canonicalize(dir.path()).unwrap();
         let app_root = base.join("app");
         let lib_root = base.join("lib");
         let outside = base.join("outside.rs");
