@@ -494,6 +494,22 @@ enum Signal {
 /// 连接状况变化的通知。
 type Notify = Arc<dyn Fn(Signal) + Send + Sync>;
 
+/// Windows OpenSSH 通过窄字符环境变量读取 SSH_ASKPASS，安装目录中的中文可能丢失。
+/// 只给这个 ssh 子进程设置工作目录，程序名显式带当前目录，避免从 PATH 启动同名程序。
+#[cfg(any(windows, test))]
+fn windows_askpass(command: &mut Command, program: &Path) {
+    if let (Some(dir), Some(name)) = (program.parent(), program.file_name())
+        && !dir.as_os_str().as_encoded_bytes().is_ascii()
+        && name.as_encoded_bytes().is_ascii()
+    {
+        command
+            .current_dir(dir)
+            .env("SSH_ASKPASS", Path::new(".").join(name));
+    } else {
+        command.env("SSH_ASKPASS", program);
+    }
+}
+
 /// 建立到 `target` 的连接并登记。`ssh` 的输入请求交给 `login` 中的端点，没有时不允许它提问，其中的
 /// 标志是 `Passwords::filled`。连接状况变化时调用 `notify`。
 #[allow(clippy::too_many_arguments)]
@@ -525,9 +541,12 @@ fn connect(
     };
     let prepare = |mut command: Command| {
         if let Some(askpass) = &askpass {
+            #[cfg(windows)]
+            windows_askpass(&mut command, &askpass.program);
+            #[cfg(not(windows))]
+            command.env("SSH_ASKPASS", &askpass.program);
             // `SSH_ASKPASS_REQUIRE` 使 `ssh` 不依赖控制终端。
             command
-                .env("SSH_ASKPASS", &askpass.program)
                 .env("SSH_ASKPASS_REQUIRE", "force")
                 .env(ASKPASS_ENDPOINT, &askpass.endpoint);
             remote::set_askpass_display(&mut command);

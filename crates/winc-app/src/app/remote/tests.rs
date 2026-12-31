@@ -1,6 +1,30 @@
 use super::*;
 
 #[test]
+fn windows_askpass_keeps_the_program_and_relative_key_on_their_original_paths() {
+    let program = Path::new("D:/软件/Winc/winc portable.exe");
+    let target = Target::new("askpass-relative-key").unwrap();
+    let key = "keys/id_ed25519";
+    remote::set_identity(&target, Some(key));
+    let mut command = remote::ssh_command(&target, "server", remote::Ssh::default());
+    remote::set_identity(&target, None);
+    windows_askpass(&mut command, program);
+    let identity = command
+        .get_args()
+        .skip_while(|arg| *arg != "-i")
+        .nth(1)
+        .unwrap();
+    assert_eq!(Path::new(identity), std::path::absolute(key).unwrap());
+    let helper = command
+        .get_envs()
+        .find_map(|(key, value)| value.filter(|_| key == "SSH_ASKPASS"))
+        .unwrap();
+    assert!(helper.as_encoded_bytes().is_ascii());
+    assert!(Path::new(helper).starts_with("."));
+    assert_eq!(command.get_current_dir().unwrap().join(helper), program);
+}
+
+#[test]
 fn ssh_warnings_take_precedence_over_the_final_authentication_error() {
     let denied = "user@host: Permission denied (publickey).";
     let warning = format!(
