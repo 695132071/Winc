@@ -2,9 +2,11 @@
 //!
 //! 各项按显示顺序平铺在一个数组中，每项记录其下各级子项的结尾，收起时整段跳过。
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
+
+use winc_config::Json;
 
 use super::super::code::FileMark;
 use super::{ButtonImage, NodeKind, PageState, PluginPage, Span, SpanStyle};
@@ -77,8 +79,10 @@ pub(crate) struct ItemTree {
     pub items: Arc<[TreeItem]>,
     /// 各项用到的图标，不重复。
     pub icons: Arc<[ButtonImage]>,
-    /// 插件给出的选中项的标识，内层为 `None` 时不选中任何项。没有给出时为 `None`。
-    pub selected: Option<Option<Arc<str>>>,
+    /// 插件给出的选中项的标识，为空时不选中任何项。没有给出时为 `None`。
+    pub selected: Option<Vec<Arc<str>>>,
+    /// 是否可以选中多项，由插件以数组给出选中项时为真。
+    pub multiple: bool,
     /// 放不下的行是否横向滚动。为假时缩进有上限，放不下的文字截短或淡出。
     pub scroll_x: bool,
 }
@@ -139,6 +143,17 @@ struct Fold {
     open: bool,
 }
 
+/// 选中一项的方式，与文件树相同。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Pick {
+    /// 只选中这一项。
+    Only,
+    /// 把这一项加入或移出选区。
+    Toggle,
+    /// 选中从扩展选区的起点到这一项之间显示出来的各项。
+    Range,
+}
+
 /// 树形列表在一个标签中的状态。
 ///
 /// 插件给出的取值与上次不同时才采用，重复给出或不给出时保留用户的选择。
@@ -147,13 +162,19 @@ pub(crate) struct TreeState {
     /// 上次核对的各项，内容未变时不再核对。
     items: Option<Arc<[TreeItem]>>,
     /// 插件上次给出的选中项，见 [`ItemTree::selected`]。
-    given: Option<Option<Arc<str>>>,
+    given: Option<Vec<Arc<str>>>,
     /// 插件给出的选中项尚未出现在内容中，出现后再选中。
     pending: bool,
-    /// 选中项和它的各级上级的标识，从下往上排列，没有选中时为空。
+    /// 当前项和它的各级上级的标识，从下往上排列，没有选中时为空。
     selected: Vec<Arc<str>>,
+    /// 选中了多项时的各项，为空时只选中当前项。当前项刚移出选区时不在其中。
+    marked: HashSet<Arc<str>>,
+    /// 扩展选区的起点。
+    anchor: Option<Arc<str>>,
+    /// 最近一次按下鼠标是否只增减了选区，松开时因此不展开或收起。
+    pub adjusted: bool,
     /// 近期告知插件的选中项。
-    told: Vec<(Arc<str>, Instant)>,
+    told: Vec<(Vec<Arc<str>>, Instant)>,
     /// 可以展开的项和插件给出过取值的项的展开状态。
     folds: HashMap<Arc<str>, Fold>,
     /// 展开状态的版本号，布局据此判断是否重排。
@@ -189,13 +210,49 @@ impl TreeState {
         rows
     }
 
-    /// 选中项的标识。
+    /// 当前项的标识，按键从它开始移动。
     pub(crate) fn selected(&self) -> Option<&Arc<str>> {
         self.selected.first()
     }
 
-    /// 显示出来的项 `item` 是否标为选中：它就是选中项，或选中项在它收起的子项之下。
+    /// 选中的各项的标识，按显示顺序排列。
+    fn chosen(&self, tree: &ItemTree) -> Vec<Arc<str>> {
+        if self.marked.is_empty() {
+            return self.selected.first().cloned().into_iter().collect();
+        }
+        let ids = tree.items.iter().map(|item| &item.id);
+        ids.filter(|id| self.marked.contains(*id))
+            .cloned()
+            .collect()
+    }
+
+    /// 告知插件的选中项：可以选中多项时为数组，否则为标识或 `null`。
+    pub(crate) fn value(&self, tree: &ItemTree) -> Json {
+        let mut ids = (self.chosen(tree).into_iter()).map(|id| Json::String(id.to_string()));
+        match tree.multiple {
+            true => Json::Array(ids.collect()),
+            false => ids.next().unwrap_or(Json::Null),
+        }
+    }
+
+    /// 项 `item` 是否选中，不论是否显示出来。
+    pub(crate) fn picked(&self, item: &TreeItem) -> bool {
+        match self.marked.is_empty() {
+            true => self.selected.first() == Some(&item.id),
+            false => self.marked.contains(&item.id),
+        }
+    }
+
+    /// 是否选中了不止一项。
+    pub(crate) fn several(&self) -> bool {
+        self.marked.len() > 1
+    }
+
+    /// 显示出来的项 `item` 是否标为选中：它已选中，或只选中的一项在它收起的子项之下。
     pub(crate) fn marks(&self, item: &TreeItem) -> bool {
+        if !self.marked.is_empty() {
+            return self.picked(item);
+        }
         self.selected.first() == Some(&item.id)
             || !self.is_open(item) && self.selected.contains(&item.id)
     }
@@ -208,16 +265,93 @@ impl TreeState {
         })
     }
 
-    /// 选中 `tree` 中的第 `at` 项，已经选中时返回 `false`。
-    pub(crate) fn select(&mut self, tree: &ItemTree, at: usize) -> bool {
+    /// 以方式 `pick` 选中 `tree` 中的第 `at` 项，返回选中的各项是否改变。不能选中多项的列表总是
+    /// 只选中这一项。
+    pub(crate) fn select(&mut self, tree: &ItemTree, at: usize, pick: Pick) -> bool {
         self.pending = false;
-        let path = tree.lineage(at);
-        if path.is_empty() || path.first() == self.selected.first() {
+        let Some(item) = tree.items.get(at) else {
+            return false;
+        };
+        let before = self.chosen(tree);
+        match pick {
+            Pick::Toggle if tree.multiple => {
+                if self.marked.is_empty() {
+                    self.marked.extend(self.selected.first().cloned());
+                }
+                if !self.marked.remove(&item.id) {
+                    self.marked.insert(Arc::clone(&item.id));
+                }
+                self.anchor = Some(Arc::clone(&item.id));
+            }
+            Pick::Range if tree.multiple => {
+                let rows = self.shown(tree);
+                let row = |id: &str| rows.iter().position(|&r| *tree.items[r as usize].id == *id);
+                let Some(to) = row(&item.id) else {
+                    return false;
+                };
+                let from = (self.anchor.as_deref().and_then(row))
+                    .or_else(|| self.row(tree, &rows))
+                    .unwrap_or(to);
+                let id = |&r: &u32| Arc::clone(&tree.items[r as usize].id);
+                self.anchor = Some(id(&rows[from]));
+                self.marked = rows[from.min(to)..=from.max(to)].iter().map(id).collect();
+            }
+            _ => {
+                self.marked.clear();
+                self.anchor = Some(Arc::clone(&item.id));
+            }
+        }
+        self.selected = match pick == Pick::Toggle && tree.multiple && self.marked.is_empty() {
+            true => Vec::new(),
+            false => tree.lineage(at),
+        };
+        self.changed(tree, &before)
+    }
+
+    /// 选中显示出来的全部项，返回选中的各项是否改变。不能选中多项时不改变。
+    pub(crate) fn select_all(&mut self, tree: &ItemTree) -> bool {
+        let rows = self.shown(tree);
+        let Some(&first) = rows.first().filter(|_| tree.multiple) else {
+            return false;
+        };
+        self.pending = false;
+        let before = self.chosen(tree);
+        if self.selected.is_empty() {
+            self.selected = tree.lineage(first as usize);
+        }
+        let ids = rows.iter().map(|&r| Arc::clone(&tree.items[r as usize].id));
+        self.marked = ids.collect();
+        self.changed(tree, &before)
+    }
+
+    /// 选中的各项是否与此前的 `before` 不同，不同时记下新的各项已告知插件。
+    fn changed(&mut self, tree: &ItemTree, before: &[Arc<str>]) -> bool {
+        let changed = self.chosen(tree) != before;
+        if changed {
+            self.tell(tree);
+        }
+        changed
+    }
+
+    /// 可以选中多项的列表收起第 `at` 项后，把其下选中的各项改为选中这一项，返回选中的各项是否
+    /// 改变。
+    pub(crate) fn gather(&mut self, tree: &ItemTree, at: usize) -> bool {
+        let item = &tree.items[at];
+        if !tree.multiple || self.is_open(item) {
             return false;
         }
-        self.selected = path;
-        self.tell();
-        true
+        let before = self.chosen(tree);
+        let mut inside = false;
+        for inner in &tree.items[at + 1..item.end as usize] {
+            inside |= self.marked.remove(&inner.id);
+        }
+        if inside {
+            self.marked.insert(Arc::clone(&item.id));
+        }
+        if self.selected.iter().skip(1).any(|id| *id == item.id) {
+            self.selected = tree.lineage(at);
+        }
+        self.changed(tree, &before)
     }
 
     /// 切换项 `item` 的展开状态，返回是否展开。
@@ -232,11 +366,9 @@ impl TreeState {
     }
 
     /// 记下选中项已告知插件，不再保留早先的。
-    fn tell(&mut self) {
+    fn tell(&mut self, tree: &ItemTree) {
         self.told.retain(|(_, at)| at.elapsed() < ECHO);
-        let now = Instant::now();
-        self.told
-            .extend(self.selected.first().map(|id| (Arc::clone(id), now)));
+        self.told.push((self.chosen(tree), Instant::now()));
     }
 
     /// 按新内容 `tree` 核对状态，返回选中项是否因为已不在内容中而改变。
@@ -252,30 +384,53 @@ impl TreeState {
         }
         self.items = Some(Arc::clone(&tree.items));
         self.sync_folds(tree);
+        if !tree.multiple {
+            self.marked.clear();
+        }
         if tree.selected != self.given {
             self.given.clone_from(&tree.selected);
-            self.pending =
-                (tree.selected.as_ref()).is_some_and(|chosen| !self.echoes(chosen.as_ref()));
+            self.pending = (tree.selected.as_ref()).is_some_and(|chosen| !self.echoes(chosen));
         }
         if self.pending
             && let Some(chosen) = &tree.selected
         {
-            let at = chosen.as_ref().and_then(|id| tree.find(id));
-            if at.is_some() || chosen.is_none() {
+            let wanted: HashSet<&Arc<str>> = chosen.iter().collect();
+            let ids = tree.items.iter().map(|item| &item.id).enumerate();
+            let found: Vec<(usize, &Arc<str>)> =
+                ids.filter(|(_, id)| wanted.contains(id)).collect();
+            if !found.is_empty() || chosen.is_empty() {
                 self.pending = false;
+                // 当前项仍然选中时留在原处。
+                let kept = found
+                    .iter()
+                    .find(|(_, id)| self.selected.first() == Some(*id));
+                if kept.is_none() {
+                    self.anchor = None;
+                }
+                let at = kept.or(found.first()).map(|&(at, _)| at);
                 self.selected = at.map_or_else(Vec::new, |at| tree.lineage(at));
+                self.marked = match found.len() {
+                    0 | 1 => HashSet::new(),
+                    _ => found.into_iter().map(|(_, id)| Arc::clone(id)).collect(),
+                };
                 return false;
             }
         }
+        let marked = self.marked.len();
+        if marked != 0 && !same {
+            let ids: HashSet<&Arc<str>> = tree.items.iter().map(|item| &item.id).collect();
+            self.marked.retain(|id| ids.contains(id));
+        }
+        let lost = self.marked.len() != marked;
         let Some(old) = self.selected.first().cloned() else {
             return false;
         };
         // 仍在的项可能换了上级，重新记下它的各级上级。
         let at = self.selected.iter().find_map(|id| tree.find(id));
         self.selected = at.map_or_else(Vec::new, |at| tree.lineage(at));
-        let moved = self.selected.first() != Some(&old);
+        let moved = lost || self.marked.is_empty() && self.selected.first() != Some(&old);
         if moved {
-            self.tell();
+            self.tell(tree);
         }
         moved
     }
@@ -304,10 +459,10 @@ impl TreeState {
     }
 
     /// 插件给出的选中项 `chosen` 是否只是对近期通知的回应。用户可能已经选中了别的项，此时不移回。
-    fn echoes(&self, chosen: Option<&Arc<str>>) -> bool {
+    fn echoes(&self, chosen: &[Arc<str>]) -> bool {
         self.told
             .iter()
-            .any(|(id, at)| Some(id) == chosen && at.elapsed() < ECHO)
+            .any(|(ids, at)| *ids == chosen && at.elapsed() < ECHO)
     }
 }
 
@@ -323,8 +478,8 @@ impl PluginPage {
         }
     }
 
-    /// 内容变化之后核对各树形列表的状态，返回选中项因此改变的列表和新的选中项。
-    pub(crate) fn sync_trees(&mut self) -> Vec<(Arc<str>, Option<Arc<str>>)> {
+    /// 内容变化之后核对各树形列表的状态，返回选中项因此改变的列表和要告知插件的选中项。
+    pub(crate) fn sync_trees(&mut self) -> Vec<(Arc<str>, Json)> {
         let PageState::Ready(content) = &self.state else {
             return Vec::new();
         };
@@ -333,7 +488,7 @@ impl PluginPage {
         for (id, tree) in content.item_trees() {
             let mut state = old.remove(id).unwrap_or_default();
             if state.sync(tree) {
-                moved.push((Arc::clone(id), state.selected().cloned()));
+                moved.push((Arc::clone(id), state.value(tree)));
             }
             self.view.trees.insert(Arc::clone(id), state);
         }

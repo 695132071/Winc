@@ -22,7 +22,7 @@ mod typeset;
 pub(crate) use super::interface::{Icon as ButtonImage, IconPixels};
 use controls::{Controls, InputKind};
 pub(crate) use item_tree::{
-    ItemIcon, ItemTree, MAX_TREE_DEPTH, MAX_TREE_ITEMS, TreeItem, TreeState,
+    ItemIcon, ItemTree, MAX_TREE_DEPTH, MAX_TREE_ITEMS, Pick, TreeItem, TreeState,
 };
 
 pub(crate) use media::{
@@ -468,7 +468,7 @@ impl PluginPage {
             PageEvent::Input { id, value } => value.applies() && self.editing.persists(id, true),
             PageEvent::Activate(id)
             | PageEvent::ViewClick(id, _)
-            | PageEvent::Click(id)
+            | PageEvent::Click(id, _)
             | PageEvent::ClickItem { id, .. }
             | PageEvent::Expand { id, .. }
             | PageEvent::Submit { id, .. } => self.editing.persists(id, false),

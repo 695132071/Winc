@@ -192,7 +192,7 @@ impl super::pages::PluginPage {
         match hit.kind {
             HitKind::Link if let Some(url) = &hit.url => !scrolled && self.has_visible_url(url),
             HitKind::Button | HitKind::Region | HitKind::Link | HitKind::Hotspot => {
-                self.accepts_action(&PageEvent::Click(id.to_owned()))
+                self.accepts_action(&PageEvent::Click(id.to_owned(), Default::default()))
             }
             HitKind::Option(at, mark) => {
                 self.action_of(id) == Some(PageAction::Control)
@@ -458,7 +458,7 @@ impl App {
             HitKind::TabClose(at, _) => self.close_page_tab(doc, &id, at),
             HitKind::TreeRow(at) => {
                 if let Some((item, _)) = self.hits.page_items.get(at).cloned() {
-                    self.click_tree_item(doc, &id, &item);
+                    self.click_tree_item(doc, &id, &item, true);
                 }
             }
             HitKind::Details(scope) => self.toggle_page_details(doc, scope, &id),
@@ -496,7 +496,9 @@ impl App {
     fn run_page_action(&mut self, doc: DocumentId, action: PageAction) {
         match action {
             PageAction::Click(id) => self.send_page_click(doc, id),
-            PageAction::ClickUrl(url) => self.send_page_event(doc, PageEvent::ClickUrl(url)),
+            PageAction::ClickUrl(url) => {
+                self.send_page_event(doc, PageEvent::ClickUrl(url, self.pointer.modifiers));
+            }
             PageAction::Open(url) => {
                 if let Err(e) = crate::system::open_url(&url) {
                     self.notify(
@@ -517,7 +519,7 @@ impl App {
 
     /// 把页面 `doc` 上按钮 `id` 的点击交给页面所属的插件，输入框尚未发出的改动先发出。
     fn send_page_click(&mut self, doc: DocumentId, id: String) {
-        self.send_page_event(doc, PageEvent::Click(id));
+        self.send_page_event(doc, PageEvent::Click(id, self.pointer.modifiers));
     }
 
     /// 把页面 `doc` 上的点击事件 `event` 交给页面所属的插件，输入框尚未发出的改动先发出。

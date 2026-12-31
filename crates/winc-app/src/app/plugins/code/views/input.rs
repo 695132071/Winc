@@ -440,7 +440,9 @@ impl App {
                 else {
                     return;
                 };
+                let modifiers = editor_keys::modifier_names(self.pointer.modifiers);
                 let position = Json::object([
+                    ("modifiers", modifiers),
                     ("view", number(view)),
                     ("snapshot", number(m.snapshot)),
                     (

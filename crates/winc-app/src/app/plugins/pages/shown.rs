@@ -848,16 +848,16 @@ impl PluginPage {
             PageEvent::Activate(id) => tree
                 .visible(id, &self.view)
                 .is_some_and(|n| n.kind.activatable()),
-            PageEvent::ClickItem { id, item } | PageEvent::Expand { id, item, .. } => self
+            PageEvent::ClickItem { id, item, .. } | PageEvent::Expand { id, item, .. } => self
                 .item_tree(id)
                 .is_some_and(|items| items.find(item).is_some()),
-            PageEvent::Click(id) if tree.contains(id) => {
+            PageEvent::Click(id, _) if tree.contains(id) => {
                 matches!(self.action_of(id), Some(PageAction::Click(_)))
                     || tree
                         .visible(id, &self.view)
                         .is_some_and(|n| n.kind.clickable())
             }
-            PageEvent::Click(id) => any_node(
+            PageEvent::Click(id, _) => any_node(
                 &tree.roots,
                 &mut Vec::new(),
                 Some(&self.view),

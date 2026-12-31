@@ -432,7 +432,7 @@ pub(in crate::app::plugins::code) fn capabilities() -> Json {
                 ("winc/pageMoved", "page tab path remote width height"),
                 (
                     "winc/click",
-                    "tab id item url version view snapshot position",
+                    "tab id item url version view snapshot position modifiers",
                 ),
                 ("winc/activate", "page tab id version"),
                 ("winc/selectionMenu", "page tab id text node"),

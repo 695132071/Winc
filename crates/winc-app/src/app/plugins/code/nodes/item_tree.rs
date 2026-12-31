@@ -9,7 +9,7 @@ use super::super::marks::file_kind;
 use super::super::messages::{MAX_INTEGER, integer, plain};
 use super::{MAX_TOOLTIP, Reader, flag, push_spans};
 use crate::app::plugins::pages::{
-    ButtonImage, ItemIcon, ItemTree, MAX_TREE_DEPTH, RichText, Span, TreeItem,
+    ButtonImage, ItemIcon, ItemTree, MAX_TREE_DEPTH, MAX_TREE_ITEMS, RichText, Span, TreeItem,
 };
 
 /// 项的标识最多的字符数。文件路径可以直接用作标识，因此比节点的标识长。
@@ -17,16 +17,21 @@ pub(in crate::app::plugins::code) const MAX_ITEM_ID: usize = 1024;
 /// 项的名称、说明和图标的文件名各自最多保留的字符数。
 pub(in crate::app::plugins::code) const MAX_ITEM_TEXT: usize = 2000;
 
-/// 读取 `tree` 节点。没有 `items` 或 `selected` 的类型不对时为 `None`。
+/// 读取 `tree` 节点。没有 `items` 或 `selected` 无效时为 `None`。
 ///
 /// 没有名称、标识无效或重复的项连同子项略去，超出项数和层数上限的项同样略去，都计入
 /// [`Reader::dropped`]。
 pub(super) fn read(item: &Json, reader: &mut Reader<'_>) -> Option<ItemTree> {
     let list = item.get("items")?.as_array()?;
+    let id = |value: &Json| Some(Arc::from(value.as_str()?));
+    let multiple = item.get("selected").and_then(Json::as_array).is_some();
     let selected = match item.get("selected") {
         None => None,
-        Some(Json::Null) => Some(None),
-        Some(value) => Some(Some(Arc::from(value.as_str()?))),
+        Some(Json::Null) => Some(Vec::new()),
+        Some(Json::Array(list)) if list.len() <= MAX_TREE_ITEMS => {
+            Some(list.iter().map(id).collect::<Option<_>>()?)
+        }
+        Some(value) => Some(vec![id(value)?]),
     };
     let mut items = Items {
         room: reader.metadata,
@@ -41,6 +46,7 @@ pub(super) fn read(item: &Json, reader: &mut Reader<'_>) -> Option<ItemTree> {
         items: items.items.into(),
         icons: items.icons.into(),
         selected,
+        multiple,
         scroll_x: flag(item, "scrollX"),
     })
 }
