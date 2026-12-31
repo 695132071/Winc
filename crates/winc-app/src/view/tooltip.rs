@@ -738,15 +738,7 @@ fn draw_code_tokens(
     let mut run_class: Option<(winc_syntax::TokenKind, winc_syntax::TokenScope)> = None;
     for (col, (byte, _)) in text.char_indices().enumerate() {
         let at = offset + col;
-        while tokens.get(token).is_some_and(|item| item.end <= at) {
-            token += 1;
-        }
-        let class = tokens
-            .get(token)
-            .filter(|item| item.start <= at)
-            .map_or((winc_syntax::TokenKind::Text, Default::default()), |item| {
-                (item.kind, item.scope)
-            });
+        let class = winc_syntax::Token::class_at(tokens, &mut token, at);
         if let Some(current) = run_class
             && current != class
         {

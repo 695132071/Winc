@@ -10,7 +10,7 @@
 use std::fmt::Write as _;
 
 use winc_i18n::t;
-use winc_syntax::{Token, TokenKind, TokenScope};
+use winc_syntax::Token;
 
 use super::*;
 use crate::app::editor::definition::{Place, Places, PlacesKind};
@@ -635,13 +635,7 @@ pub(in crate::view) fn draw_code_from(
         if c.is_whitespace() || col < joined {
             continue;
         }
-        while tokens.get(token).is_some_and(|t| t.end <= col) {
-            token += 1;
-        }
-        let class @ (kind, scope) = tokens
-            .get(token)
-            .filter(|t| t.start <= col)
-            .map_or((TokenKind::Text, TokenScope::PLAIN), |t| (t.kind, t.scope));
+        let class @ (kind, scope) = Token::class_at(tokens, &mut token, col);
         let named = place.marks.iter().any(|m| m.contains(&col));
         let color = if named {
             p.text

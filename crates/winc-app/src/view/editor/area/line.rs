@@ -99,7 +99,6 @@ impl Screen<'_> {
             chars,
             composing,
             cells: column_cells,
-            fields: column_fields,
             tokens,
             merged_tokens,
             number,
@@ -194,18 +193,16 @@ impl Screen<'_> {
 
         let start = line_start + first_col;
         let line_end = line_end(self.doc.text(), line, start, chars.len(), truncated);
-        // 按列对齐时，每个字符所在的单元格位置和所属的列。
+        // 按列对齐时，每个字符所在的单元格位置。
         let rule = self.doc.cell_rule(self.tab_width);
         let aligned = self.columns.map(|c| {
-            let fields = Some(&mut *column_fields);
             c.layout(
                 (slice, self.doc.open_field(line)),
                 rule.with_advance(text::Advance::GRID),
                 chars.len(),
                 column_cells,
-                fields,
             );
-            (&column_cells[..], &column_fields[..], c.separator)
+            &column_cells[..]
         });
 
         // 行号、书签、折叠箭头绘制在行号栏中该行的位置。断成多段的行滚动到只显示后续各段时，第一段
@@ -433,7 +430,8 @@ impl Screen<'_> {
     ) {
         // 只为前 `MAX_LINE_CHARS` 个字符着色，其后按普通文本绘制。超长行不改变下一行的高亮状态，
         // 与高亮状态推算的规则相同（截断处可能位于字符串中间）；不换行时只需着色到编辑区右边缘。
-        let mut colored = if windowed && self.doc.delimiter().is_none() {
+        let delimiter = self.doc.color_delimiter();
+        let mut colored = if windowed && delimiter.is_none() {
             MAX_LINE_CHARS
         } else {
             head.len()
@@ -446,9 +444,11 @@ impl Screen<'_> {
         }
         if first_col < colored {
             tokens.clear();
-            if let Some(separator) = self.doc.delimiter() {
+            if let Some(separator) = delimiter {
                 let open = self.doc.open_field(row.line);
-                winc_syntax::columns::column_tokens(&head[..colored], separator, open, tokens);
+                self.doc
+                    .highlighter
+                    .column_tokens(&head[..colored], separator, open, tokens);
             } else {
                 tokens.extend_from_slice(lexical);
             }
@@ -609,11 +609,12 @@ impl Screen<'_> {
         row: &Row<'_>,
         style: LineStyle<'_>,
     ) -> usize {
-        if let Some((positions, fields, separator)) = row.aligned {
+        if let Some(positions) = row.aligned {
             return draw_columns(
                 self.app,
                 frame,
-                (row.chars, positions, fields, separator),
+                (row.chars, positions),
+                style.tokens,
                 row.x0,
                 row.baseline,
                 self.text_rect,

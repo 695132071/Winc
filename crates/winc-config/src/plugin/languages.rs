@@ -142,6 +142,7 @@ pub(super) fn parse(item: &Json, notes: &mut Vec<Issue>) -> Result<Entry, Issue>
     let grammar = item
         .get("grammar")
         .map(|value| plugin_path(value).map_err(|issue| issue.at("grammar").text()));
+    let base = extends(item, grammar.is_some())?;
     if let Some(language) = winc_syntax::by_id(&id) {
         if grammar.is_none() || !language.has_highlighting() {
             return Err(Issue::from(Reason::BuiltInLanguage(id)).at("id"));
@@ -165,7 +166,6 @@ pub(super) fn parse(item: &Json, notes: &mut Vec<Issue>) -> Result<Entry, Issue>
         file_names,
         editor,
     } = file_types(item, id, notes)?;
-    let base = extends(item, grammar.is_some())?;
     let name = if grammar.is_some() && item.get("name").is_none() {
         id.clone()
     } else {

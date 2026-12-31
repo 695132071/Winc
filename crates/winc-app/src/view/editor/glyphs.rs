@@ -1,6 +1,7 @@
 //! 字形：按语法着色绘制一行文字，以及自动换行的分段与显示列的计算。
 
 use winc_config::RenderWhitespace;
+use winc_syntax::Token;
 
 use super::*;
 use crate::view::shaped::{self, SHAPED_RUN};
@@ -169,7 +170,7 @@ fn draw_control_badge(
 /// 一行文字的着色信息：语法记号、淡化列范围与彩虹括号颜色覆盖。
 #[derive(Clone, Copy)]
 pub(in crate::view) struct LineStyle<'a> {
-    pub(in crate::view) tokens: &'a [winc_syntax::Token],
+    pub(in crate::view) tokens: &'a [Token],
     pub(in crate::view) faded: &'a [Range<usize>],
     pub(in crate::view) brackets: &'a [(usize, Color)],
 }
@@ -436,13 +437,7 @@ pub(in crate::view) fn draw_glyph_run(
             continue;
         }
 
-        while tokens.get(token).is_some_and(|t| t.end <= col) {
-            token += 1;
-        }
-
-        let current = tokens.get(token).filter(|t| t.start <= col);
-        let class @ (kind, scope) =
-            current.map_or((TokenKind::Text, TokenScope::PLAIN), |t| (t.kind, t.scope));
+        let class @ (kind, scope) = Token::class_at(tokens, &mut token, col);
         let font = (
             token_font(p, class, app.fonts.code, italic_comments),
             cell,
@@ -460,9 +455,10 @@ pub(in crate::view) fn draw_glyph_run(
         let at = (x, baseline);
         // 连字只在同一种颜色之内：到所在记号的末尾，或到下一个记号的开头，也不跨过变淡的边界
         // 和内联提示。符号连字还不跨过彩虹括号的边界，标签整体按其开括号的颜色绘制。
-        let limit = match current {
-            Some(t) => t.end,
-            None => tokens.get(token).map_or(chars.len(), |t| t.start),
+        let limit = match tokens.get(token) {
+            Some(t) if t.start <= col => t.end,
+            Some(t) => t.start,
+            None => chars.len(),
         }
         .min(fade_end)
         .min(next_gap(gaps, col))
@@ -621,20 +617,21 @@ fn ligature_tag(chars: &[char], col: usize, limit: usize) -> Option<usize> {
     (closed && len >= 2 && inner[0].is_ascii_uppercase()).then_some(col + len + 2)
 }
 
-/// 绘制 CSV、TSV 的一行：每个字符绘制在对齐之后的单元格内，各列的颜色和分隔符的颜色与按原文
-/// 排布时相同（见 [`winc_syntax::columns`]）。
+/// 绘制 CSV、TSV 的一行：对齐只决定各字符的位置，着色使用与按原文排布相同的记号。
 ///
 /// 返回绘制结束时的格数。
 pub(super) fn draw_columns(
     app: &App,
     frame: &mut Frame<'_>,
-    (chars, positions, fields, separator): (&[char], &[usize], &[usize], char),
+    (chars, positions): (&[char], &[usize]),
+    tokens: &[Token],
     origin_x: f32,
     baseline: f32,
     clip: Rect,
 ) -> usize {
-    use winc_syntax::columns::COLUMN_KINDS;
     let p = &*app.palette;
+    let italic_comments = app.italic_comments();
+    let mut token = 0;
     let cell = app.metrics.cell;
     let controls = app.render_control_characters();
     let mut joined = 0;
@@ -656,17 +653,11 @@ pub(super) fn draw_columns(
         if c.is_whitespace() || c.is_control() {
             continue;
         }
-        let field = fields[col];
-        // 分隔符：其后的字符属于下一列（分隔符是行内最后一个字符时，其后没有字符）。
-        let is_separator = c == separator && fields.get(col + 1).is_none_or(|&next| next != field);
-        let color = if is_separator {
-            p.token(TokenKind::Separator, TokenScope::PLAIN)
-        } else {
-            p.token(COLUMN_KINDS[field % COLUMN_KINDS.len()], TokenScope::PLAIN)
-        };
+        let class @ (kind, scope) = Token::class_at(tokens, &mut token, col);
+        let color = p.token(kind, scope);
         // 按字符自身的宽度绘制，不计入为对齐而留出的空白。
         let font = (
-            Font::mono(app.fonts.code),
+            token_font(p, class, app.fonts.code, italic_comments),
             cell,
             text::char_cells(c, 0, 1) as f32 * cell,
         );
