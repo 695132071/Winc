@@ -435,3 +435,28 @@ fn preview_copy_writes_styled_html_for_readonly_and_live_preview() {
     let _ = std::fs::remove_dir_all(&live_dir);
 }
 
+#[test]
+fn math_array_renders_vertical_and_horizontal_rules() {
+    let md = "$$\nM=\n\\frac1{\\sqrt{20}}\n\\begin{array}{c|cc}\n & |0\\rangle_B & |1\\rangle_B\\\\ \\hline\n|0\\rangle_A&3&1\\\\\n|1\\rangle_A&1&3\n\\end{array}.\n$$\n";
+    let (app, _dir) = split_markdown(md);
+    let layout = app.preview.markdown.layout.as_ref().unwrap();
+    let items = &layout.blocks[0].block.items;
+    assert!(
+        !items.iter().any(
+            |item| matches!(item, winc_typeset::Item::Text { text, .. } if text.contains("\\hline"))
+        ),
+        "\\hline should be rendered as a rule instead of an error node"
+    );
+    assert!(
+        items.iter().any(
+            |item| matches!(item, winc_typeset::Item::Fill { rect, .. } if rect.h > rect.w * 4.0)
+        ),
+        "expected vertical column rule fill"
+    );
+    assert!(
+        items.iter().any(
+            |item| matches!(item, winc_typeset::Item::Fill { rect, .. } if rect.w > rect.h * 4.0)
+        ),
+        "expected horizontal hline fill"
+    );
+}
