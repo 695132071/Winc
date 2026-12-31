@@ -77,14 +77,29 @@ pub(super) struct PluginState {
 }
 
 impl List {
-    /// 触发字符处没有候选时，服务器仍可能在标识符开始后给出候选（如 Vue 的 `v-i`）。
-    /// 继续输入和迟到的应答共用此判断，普通补全的完整空应答可直接复用。
-    pub(super) fn refresh_after_input(&self, current: Cursor) -> Option<CompletionTrigger> {
+    /// 触发字符处的完整列表没有匹配的服务器候选时，补查标识符本身。
+    /// 插件和片段的命中不影响此判断，普通查询的完整应答不再触发补查。
+    pub(super) fn refresh_after_input(
+        &mut self,
+        current: Cursor,
+        hits: &[Hit],
+    ) -> Option<CompletionTrigger> {
         if current.revision == self.cursor.revision {
             return None;
         }
-        if self.retry_after_trigger && current.head > current.start {
-            return Some(CompletionTrigger::Invoked);
+        if self.trigger_character && self.has_lsp && current.head > current.start {
+            let from_server = |hit: &Hit| match hit {
+                Hit::LanguageServer(row) => {
+                    matches!(self.sources.get(row.index), Some(Source::Server(..)))
+                }
+                _ => false,
+            };
+            if !self.incomplete && !hits.iter().any(from_server) {
+                self.retry_after_trigger = true;
+            }
+            if self.retry_after_trigger {
+                return Some(CompletionTrigger::Invoked);
+            }
         }
         self.incomplete.then_some(CompletionTrigger::Incomplete)
     }
@@ -109,23 +124,6 @@ impl List {
             manifest: Vec::new(),
             trigger_character,
         }
-    }
-}
-
-impl App {
-    /// 触发字符打开的列表没有候选符合已输入的标识符时，安排一次普通补全查询。应答替换该列表后
-    /// 不再重复查询。
-    pub(super) fn retry_unmatched(&mut self, current: Cursor) -> Option<CompletionTrigger> {
-        let shown = matches!(
-            self.preview.markdown.suggest.at,
-            Some((_, _, Kind::LanguageServer))
-        );
-        let list = self.lsp.completion.list.as_mut()?;
-        if shown || !list.has_lsp || !list.trigger_character || current.head == current.start {
-            return None;
-        }
-        list.retry_after_trigger = true;
-        Some(CompletionTrigger::Invoked)
     }
 }
 
@@ -478,10 +476,9 @@ impl App {
         current: Cursor,
         selected: Option<(String, Option<u32>)>,
     ) {
-        let refresh = list.refresh_after_input(current);
         self.lsp.completion.list = Some(list);
         self.merge_plugin_items();
-        self.show_completion_rows(current);
+        let refresh = self.show_completion_rows(current);
         self.restore_completion_row(selected);
         if self.lsp.completion.due.is_none()
             && let Some(trigger) = refresh
