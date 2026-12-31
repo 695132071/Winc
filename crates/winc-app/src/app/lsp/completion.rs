@@ -23,11 +23,13 @@ use crate::app::preview::markdown::suggest::{Hit, Kind};
 
 mod cursors;
 mod doc;
+mod imports;
 mod manifest;
 mod plugin;
 mod snippets;
 
 use cursors::{growth, growth_from};
+use imports::naming_imports;
 use plugin::{PluginState, Source};
 
 /// 连续输入后请求补全的等待时间（毫秒，120）。
@@ -348,6 +350,8 @@ impl App {
                         self.code_completion_trigger(doc, typed)
                             .then(|| typed.to_owned())
                     });
+                    let trigger = trigger
+                        .or_else(|| naming_imports(doc, cursor.head).then(|| " ".to_owned()));
                     let quote = after.as_deref() == Some("\"") && self.is_manifest(cursor.doc);
                     if trigger.is_some() || quote || cursor.head > cursor.start {
                         let trigger = if let Some(trigger) = trigger {
@@ -485,8 +489,11 @@ impl App {
         self.lsp.completion.trigger_character = matches!(trigger, CompletionTrigger::Character(_));
         let keep_skip =
             matches!(trigger, CompletionTrigger::Incomplete) && self.lsp.completion.skip_lsp;
+        let importing = (self.typed_document()).is_some_and(|doc| naming_imports(doc, cursor.head));
         let char_only = match &trigger {
-            CompletionTrigger::Character(c) if cursor.head == cursor.start => Some(c.clone()),
+            CompletionTrigger::Character(c) if cursor.head == cursor.start && !importing => {
+                Some(c.clone())
+            }
             _ => None,
         };
         let servers = !keep_skip
@@ -522,7 +529,7 @@ impl App {
             // 空前缀下仅询问声明了该触发字符的服务器，避免插件触发字符引发全量补全。
             let trigger = match &trigger {
                 CompletionTrigger::Character(c) if !options.trigger_characters.contains(c) => {
-                    if cursor.head == cursor.start {
+                    if cursor.head == cursor.start && !importing {
                         return None;
                     }
                     CompletionTrigger::Invoked
