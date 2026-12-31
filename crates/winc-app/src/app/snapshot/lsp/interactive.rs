@@ -65,6 +65,7 @@ fn diff_semantic_highlighting_applies_only_to_synced_editable_side() {
             start: 3,
             end: 7,
             kind: winc_syntax::TokenKind::Function,
+            scope: winc_syntax::TokenScope::PLAIN,
         }];
         let mut merged = Vec::new();
         app.lsp_highlight_line(doc, 0, 0, 7, &mut tokens, &mut merged);
