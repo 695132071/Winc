@@ -313,34 +313,22 @@ fn brief(item: &CompletionItem) -> Json {
 }
 
 impl App {
-    /// 插件 `name` 的进程是否正在运行、跟踪着文档 `doc`，且文档已附着到本次启动。
-    pub(super) fn completion_tracks(&self, name: &str, doc: &Document) -> bool {
-        (self.plugins.as_ref())
-            .and_then(|plugins| plugins.code.running.get(name))
-            .is_some_and(|process| {
-                process.running()
-                    && process.followed.contains_key(&doc.id)
-                    && doc.plugin_attached(process.generation)
-            })
-    }
-
     /// 对文档 `doc` 提供补全、且正在跟踪它的插件，按插件标识排序。
     pub(in crate::app) fn code_completion_providers(&self, doc: &Document) -> Vec<Provider> {
         let Some(plugins) = self.plugins.as_ref() else {
             return Vec::new();
         };
         let language = doc.highlighter.language().id;
-        let mut found: Vec<Provider> = (plugins.active.code.iter())
+        (plugins.active.code.iter())
             .filter_map(|(name, spec)| {
                 let completion = spec.completes(language)?;
-                self.completion_tracks(name, doc).then(|| Provider {
+                self.code_document_generation(name, doc)?;
+                Some(Provider {
                     name: name.clone(),
                     transform: completion.transform,
                 })
             })
-            .collect();
-        found.sort_by(|a, b| a.name.cmp(&b.name));
-        found
+            .collect()
     }
 
     /// 是否有补全插件正在跟踪文档 `doc`：只声明了补全、进程没有运行的插件不算。
@@ -348,7 +336,8 @@ impl App {
         let language = doc.highlighter.language().id;
         (self.plugins.as_ref()).is_some_and(|plugins| {
             (plugins.active.code.iter()).any(|(name, spec)| {
-                spec.completes(language).is_some() && self.completion_tracks(name, doc)
+                spec.completes(language).is_some()
+                    && self.code_document_generation(name, doc).is_some()
             })
         })
     }
@@ -364,7 +353,7 @@ impl App {
                         .iter()
                         .any(|each| each == typed)
                 });
-                triggers && self.completion_tracks(name, doc)
+                triggers && self.code_document_generation(name, doc).is_some()
             })
         })
     }
@@ -400,48 +389,6 @@ impl App {
             fields.push(("items", Json::Array(sent)));
         }
         self.code_document_ask(plugin, (ask.document, ask.revision), METHOD, fields)
-    }
-
-    /// 向插件 `plugin` 发出涉及文档版本 `(document, revision)` 的请求，返回插件进程的启动序号和
-    /// 请求序号。插件没有持有文档的这一版本或无法接收时返回 `None`。
-    pub(super) fn code_document_ask(
-        &mut self,
-        plugin: &str,
-        (document, revision): (DocumentId, u64),
-        method: &str,
-        fields: Vec<(&'static str, Json)>,
-    ) -> Option<(u64, u64)> {
-        let running = (self.plugins.as_ref()).and_then(|p| p.code.running.get(plugin));
-        let process = running.filter(|p| p.running())?;
-        let generation = process.generation;
-        let already_at_revision = (process.followed.get(&document))
-            .and_then(|followed| followed.sent.back())
-            .is_some_and(|&(sent, _)| sent == revision)
-            && (self.editor.document(document)).is_some_and(|doc| doc.plugin_attached(generation));
-        if !already_at_revision
-            && !matches!(
-                self.code_flush_document(plugin, document, revision, &mut None),
-                super::documents::Flush::Ready
-            )
-        {
-            return None;
-        }
-        let process = (self.plugins.as_mut()).and_then(|p| p.code.running.get_mut(plugin))?;
-        process.tokens += 1;
-        let token = process.tokens;
-        let body = messages::request(Json::Number(token as f64), method, Json::object(fields));
-        process
-            .send(body, Instant::now())
-            .then_some((generation, token))
-    }
-
-    /// 取消向插件 `plugin` 发出的请求 `call`（进程的启动序号与请求序号）。进程已重新启动或
-    /// 退出时不做什么。
-    pub(in crate::app) fn code_completion_cancel(&mut self, plugin: &str, call: (u64, u64)) {
-        if self.code_process_live(plugin, call.0) {
-            let params = Json::object([("id", Json::Number(call.1 as f64))]);
-            self.code_send(plugin, "$/cancelRequest", params);
-        }
     }
 
     /// 在插件 `plugin` 的输出记录中写入补全请求超时的一行。

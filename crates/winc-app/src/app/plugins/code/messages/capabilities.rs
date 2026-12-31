@@ -208,6 +208,7 @@ fn limits() -> Json {
             number(winc_config::plugin::MAX_COMPLETION_TRIGGERS),
         ),
         ("hoverBytes", number(crate::app::lsp::hover::MARKUP_BYTES)),
+        ("hoverMs", number(language::TIMEOUT_MS)),
         ("formatMs", number(formatting::TIMEOUT.as_millis() as usize)),
         (
             "formatOnSaveMs",

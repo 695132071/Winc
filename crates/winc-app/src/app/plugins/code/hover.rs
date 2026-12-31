@@ -64,20 +64,22 @@ fn brief(item: &Markup) -> Json {
 
 impl App {
     /// 转换文档 `doc` 的说明、且正在跟踪它的插件，按插件标识排序。
-    pub(in crate::app) fn code_hover_providers(&self, doc: &Document) -> Vec<Arc<str>> {
+    pub(in crate::app) fn code_hover_providers(&self, doc: &Document) -> Vec<(Arc<str>, u64)> {
         let Some(plugins) = self.plugins.as_ref() else {
             return Vec::new();
         };
         let language = doc.highlighter.language().id;
-        let mut found: Vec<Arc<str>> = (plugins.active.code.iter())
-            .filter(|(name, spec)| {
-                (spec.hover.iter()).any(|each| each == "*" || each == language)
-                    && self.completion_tracks(name, doc)
+        (plugins.active.code.iter())
+            .filter(|(_, spec)| {
+                spec.hover
+                    .iter()
+                    .any(|each| each == "*" || each == language)
             })
-            .map(|(name, _)| Arc::from(name.as_str()))
-            .collect();
-        found.sort();
-        found
+            .filter_map(|(name, _)| {
+                let generation = self.code_document_generation(name, doc)?;
+                Some((Arc::from(name.as_str()), generation))
+            })
+            .collect()
     }
 
     /// 请插件 `plugin` 转换文档 `id` 中字符位置 `at` 处的说明 `contents`，返回插件进程的启动序号
@@ -109,9 +111,9 @@ impl App {
         let Some(call) = running.map(|process| (process.generation, id)) else {
             return false;
         };
-        if !self.lsp_hover_waiting(plugin, call) {
+        let Some(i) = self.lsp_hover_waiting(plugin, call) else {
             return false;
-        }
+        };
         let outcome = match body {
             Some(body) => parse_reply(body),
             None => Err(t!("plugin-log-code-completion-too-large").to_owned()),
@@ -124,7 +126,17 @@ impl App {
             );
             self.code_log(plugin, &line);
         }
-        self.lsp_hover_transformed(plugin, call, outcome.ok().flatten());
+        self.lsp_hover_transformed(i, outcome.ok().flatten());
         true
+    }
+}
+
+#[cfg(test)]
+impl App {
+    /// 模拟一个跟踪 Rust 文档并转换其悬停说明的插件。
+    pub(in crate::app) fn code_fake_hover(&mut self, plugin: &str) {
+        self.code_fake_documents(plugin, &["rust"]);
+        self.code_fake_plugin(plugin).unwrap().hover = vec!["rust".into()];
+        self.code_fake_start(plugin, "test");
     }
 }

@@ -283,7 +283,7 @@ impl App {
         let asked = std::mem::take(&mut state.asked);
         (state.awaiting, state.chain) = (None, None);
         for item in asked {
-            self.code_completion_cancel(&item.plugin, item.call);
+            self.code_document_cancel(&item.plugin, item.call);
         }
     }
 
@@ -298,7 +298,7 @@ impl App {
             .partition(|a| a.chained);
         state.asked = rest;
         for item in chained {
-            self.code_completion_cancel(&item.plugin, item.call);
+            self.code_document_cancel(&item.plugin, item.call);
         }
     }
 
@@ -729,7 +729,7 @@ impl App {
                 .partition(|a| a.chained);
             state.asked = rest;
             for asked in chained {
-                self.code_completion_cancel(&asked.plugin, asked.call);
+                self.code_document_cancel(&asked.plugin, asked.call);
                 self.code_completion_timed_out(&asked.plugin);
             }
             if let Some(chain) = chain {
@@ -745,7 +745,7 @@ impl App {
             .collect();
         for (plugin, call, late) in stale {
             if late {
-                self.code_completion_cancel(&plugin, call);
+                self.code_document_cancel(&plugin, call);
                 self.code_completion_timed_out(&plugin);
             }
             self.lsp_completion_offered(&plugin, call, Err(String::new()));

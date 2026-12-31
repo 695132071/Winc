@@ -3,7 +3,7 @@
 mod plugin;
 
 use std::ops::Range;
-use std::sync::mpsc;
+use std::sync::{Arc, mpsc};
 use std::time::Instant;
 
 use winc_core::{Lines, Selection};
@@ -53,8 +53,6 @@ pub(super) struct HoverState {
     cached: Option<(DocumentId, u64, usize, usize)>,
     /// 内联提示所属的服务器，同一位置上名字的说明须另行查询。
     inlay: Option<u64>,
-    /// 等待插件转换的说明。
-    asked: Vec<plugin::Asked>,
     /// 当前卡片显示的是插件命令的输出时，为命令启动时的选区，卡片依据它判断选区是否移动过。
     command: Option<Selection>,
 }
@@ -69,8 +67,12 @@ struct Answer {
     display: usize,
     /// 尚未应答时为 `None`，空应答为没有行的列表。
     lines: Option<Vec<HoverLine>>,
-    /// 服务器给出的原文，只在有插件转换说明时保存，询问插件后清空。
+    /// 保留限长后的原文，以便插件启停后重新转换。
     contents: Vec<Markup>,
+    /// 最近一次转换的插件标识和进程启动序号。尚未转换或转换被打断时为 `None`。
+    providers: Option<Vec<(Arc<str>, u64)>>,
+    /// 当前正在等待的插件请求。
+    asked: Option<plugin::Asked>,
     /// 插件转换后的行，代替 `lines` 显示。
     shown: Option<Vec<HoverLine>>,
     /// 该应答在合并后的行列表中的结束位置，不含此位置。
@@ -384,6 +386,7 @@ impl App {
         {
             self.dismiss_lsp_hover();
             self.lsp.hover.cached = None;
+            self.lsp.hover.answers.clear();
             self.lsp.hover.anchor = Some(Anchor {
                 doc: link.doc,
                 revision: link.revision,
@@ -513,6 +516,7 @@ impl App {
             word,
         };
         if self.lsp.hover.anchor == Some(anchor) {
+            self.ask_hover_plugins();
             return;
         }
         self.dismiss_lsp_hover();
@@ -577,15 +581,25 @@ impl App {
                 .document(id)
                 .is_some_and(|d| d.lsp_attached_to(wake))
         };
-        if state.command.is_some() || state.inlay.is_some_and(attached) {
+        if state.command.is_some()
+            || state.cached.is_some_and(|(doc, ..)| doc != id)
+            || state.inlay.is_some_and(attached)
+        {
             return;
         }
-        state.answers.retain(|a| attached(a.wake));
+        let cancelled: Vec<_> = state
+            .answers
+            .extract_if(.., |a| !attached(a.wake))
+            .filter_map(|mut a| a.cancel())
+            .collect();
         if state.answers.is_empty() {
             *state = HoverState::default();
         } else {
             state.merge();
             self.ask_hover_plugins();
+        }
+        for (plugin, call) in cancelled {
+            self.code_document_cancel(&plugin, call);
         }
     }
 
@@ -610,8 +624,6 @@ impl App {
         {
             return;
         }
-        let transforms = (self.editor.document(anchor.doc))
-            .is_some_and(|doc| !self.code_hover_providers(doc).is_empty());
         let state = &mut self.lsp.hover;
         let Some(answer) = state.answers.iter_mut().find(|a| a.wake == wake) else {
             return;
@@ -624,18 +636,15 @@ impl App {
         if empty {
             return;
         }
-        if transforms {
-            answer.contents = hover
-                .as_ref()
-                .map_or_else(Vec::new, |h| clipped(&h.contents));
-        }
         answer.display = hover
+            .as_ref()
             .and_then(|h| h.range)
             .and_then(|range| {
                 let rope = self.editor.document(anchor.doc)?.text().rope()?;
                 encoding.offset(rope, range.start)
             })
             .unwrap_or(anchor.at);
+        answer.contents = hover.map_or_else(Vec::new, |h| clipped(h.contents));
         state.merge();
         self.ask_hover_plugins();
         self.request_redraw();
@@ -1008,15 +1017,21 @@ fn openable(url: &str) -> bool {
 }
 
 /// 返回各项说明合计不超过 [`MARKUP_BYTES`] 个字节的开头部分。
-fn clipped(items: &[Markup]) -> Vec<Markup> {
+fn clipped(mut items: Vec<Markup>) -> Vec<Markup> {
     let mut budget = MARKUP_BYTES;
-    let clip = |item: &Markup| {
-        let value = clip_markup(&item.value, budget).0.to_owned();
-        budget -= value.len();
-        let kind = item.kind.clone();
-        (!value.is_empty()).then_some(Markup { kind, value })
-    };
-    items.iter().filter_map(clip).collect()
+    items.retain_mut(|item| {
+        if budget == 0 {
+            return false;
+        }
+        if item.value.len() > budget {
+            item.value = clip_markup(&item.value, budget).0.to_owned();
+            budget = 0;
+        } else {
+            budget -= item.value.len();
+        }
+        !item.value.is_empty()
+    });
+    items
 }
 
 /// 返回 `text` 的开头部分：不超过 `budget` 个字节，在行尾截断，以及是否略去了内容。
