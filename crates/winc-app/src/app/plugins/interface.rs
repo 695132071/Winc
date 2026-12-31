@@ -297,6 +297,8 @@ pub(super) struct Interface {
     menus: Vec<Entry>,
     /// 各菜单项是否排在内置菜单项之前，与 `menus` 一一对应。
     menu_start: Vec<bool>,
+    /// 各菜单项是否收在所属插件的子菜单中，与 `menus` 一一对应。
+    menu_group: Vec<bool>,
     menu_locations: [Vec<usize>; MenuLocation::COUNT],
     buttons: [Vec<BarButton>; ButtonLocation::COUNT],
     /// 未收集的按钮，键为插件序号与按钮在清单中的序号，值为原因。
@@ -362,6 +364,7 @@ impl Interface {
                 }
                 add_patterns(&mut out.project_files, &menu.when);
                 out.menu_start.push(menu.position == MenuPosition::Start);
+                out.menu_group.push(menu.group);
                 out.menus.push(Entry {
                     plugin: index,
                     target,
@@ -738,15 +741,35 @@ impl App {
             matches!(entry, MenuEntry::Item(MenuCommand::PluginContribution(index), _)
                 if all.interface.menu_start[*index])
         });
+        let submenu = |entries: Vec<MenuEntry>| {
+            MenuEntry::Submenu(self.plugin_submenu_title(all, &entries), entries)
+        };
+        // 设置了 `group` 的菜单项按插件收入子菜单，其余超过 3 项时收入一个子菜单。
         let group = |entries: Vec<MenuEntry>| {
-            if entries.len() > 3 {
-                vec![MenuEntry::Submenu(
-                    self.plugin_submenu_title(all, &entries),
-                    entries,
-                )]
-            } else {
-                entries
+            let mut grouped: Vec<(usize, Vec<MenuEntry>)> = Vec::new();
+            let mut rest = Vec::new();
+            for entry in entries {
+                let plugin = match entry {
+                    MenuEntry::Item(MenuCommand::PluginContribution(index), _)
+                        if all.interface.menu_group[index] =>
+                    {
+                        all.interface.menus[index].plugin
+                    }
+                    _ => {
+                        rest.push(entry);
+                        continue;
+                    }
+                };
+                match grouped.iter_mut().find(|(owner, _)| *owner == plugin) {
+                    Some((_, items)) => items.push(entry),
+                    None => grouped.push((plugin, vec![entry])),
+                }
             }
+            if rest.len() > 3 {
+                rest = vec![submenu(rest)];
+            }
+            rest.extend(grouped.into_iter().map(|(_, items)| submenu(items)));
+            rest
         };
         // 项目菜单中插件一组位于「关闭」之前，其他菜单中位于末尾。
         let mut at = items.len();
