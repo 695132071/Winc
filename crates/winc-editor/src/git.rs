@@ -852,13 +852,13 @@ impl Git {
     pub fn fetch_unattended(&self, root: &Path) -> Result<String, String> {
         self.require_trust(root)?;
         let args = ["fetch", "--all", "--prune"];
-        self.run_prepared(root, &args, Vec::new(), OPERATION_TIMEOUT, |command| {
-            command
-                .env("GIT_ASKPASS", "false")
-                .env("SSH_ASKPASS", "false")
-                .env("SSH_ASKPASS_REQUIRE", "force");
-            remote::no_sign_in_window(command);
-        })
+        self.run_prepared(
+            root,
+            &args,
+            Vec::new(),
+            OPERATION_TIMEOUT,
+            remote::unattended,
+        )
     }
 
     /// 把 `paths` 的当前状态加入暂存区（`git add --all`），已删除的文件记为删除。
@@ -962,15 +962,6 @@ impl Git {
         let online = online(args.iter().map(AsRef::as_ref));
         let mut command = self.command_with(root, online);
         self.ask_through(root, &mut command);
-        // 本机的 `git`（不是远端主机和 WSL 里的）在联网的命令上跟随系统的代理设置；暂存、提交
-        // 这些不联网的命令不读系统设置，不为它们多跑一个进程。
-        if online && !winc_backend::is_remote(root) {
-            if self.plugin {
-                crate::proxy::apply(&mut command);
-            } else {
-                crate::proxy::apply_for(&mut command, crate::proxy::Scope::Git);
-            }
-        }
         prepare(&mut command);
         command.args(args).stderr(Stdio::piped());
         // 命令一开始就记下，输出随到随记：开着的输出标签不用等命令结束。
@@ -1125,6 +1116,16 @@ impl Git {
                 command
                     .env("GIT_NO_LAZY_FETCH", "1")
                     .env("GIT_ALLOW_PROTOCOL", "none");
+            }
+        }
+        // 本机的 `git`（不是远端主机和 WSL 里的）在联网的命令上跟随系统的代理设置；暂存、提交
+        // 这些不联网的命令不读系统设置，不为它们多跑一个进程。
+        if online && !winc_backend::is_remote(root) {
+            if self.plugin {
+                crate::proxy::apply(&mut command);
+                remote::plugin_transport(&mut command);
+            } else {
+                crate::proxy::apply_for(&mut command, crate::proxy::Scope::Git);
             }
         }
         command
