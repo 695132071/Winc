@@ -142,6 +142,7 @@ impl UserFiles {
             event,
             PageEvent::Click(..)
                 | PageEvent::ClickItem { .. }
+                | PageEvent::NodeMenu { .. }
                 | PageEvent::Expand { .. }
                 | PageEvent::Change { .. }
                 | PageEvent::ViewClick(..)

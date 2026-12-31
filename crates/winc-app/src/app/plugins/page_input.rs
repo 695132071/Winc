@@ -6,6 +6,8 @@ mod field;
 pub(super) mod images;
 mod item_tree;
 pub(crate) use item_tree::PageItem;
+mod menus;
+pub(crate) use menus::NodeMenu;
 mod scroll;
 mod selection;
 pub(crate) use selection::PageSelection;

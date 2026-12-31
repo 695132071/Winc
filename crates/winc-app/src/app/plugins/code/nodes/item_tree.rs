@@ -6,6 +6,7 @@ use std::sync::Arc;
 use winc_config::Json;
 
 use super::super::marks::file_kind;
+use super::super::menus;
 use super::super::messages::{MAX_INTEGER, integer, plain};
 use super::{MAX_TOOLTIP, Reader, flag, push_spans};
 use crate::app::plugins::pages::{
@@ -16,8 +17,10 @@ use crate::app::plugins::pages::{
 pub(in crate::app::plugins::code) const MAX_ITEM_ID: usize = 1024;
 /// 项的名称、说明和图标的文件名各自最多保留的字符数。
 pub(in crate::app::plugins::code) const MAX_ITEM_TEXT: usize = 2000;
+/// 一个列表最多的右键菜单数。
+pub(in crate::app::plugins::code) const MAX_MENUS: usize = 32;
 
-/// 读取 `tree` 节点。没有 `items` 或 `selected` 无效时为 `None`。
+/// 读取 `tree` 节点。没有 `items`，或 `selected`、`menus` 无效时为 `None`。
 ///
 /// 没有名称、标识无效或重复的项连同子项略去，超出项数和层数上限的项同样略去，都计入
 /// [`Reader::dropped`]。
@@ -33,6 +36,15 @@ pub(super) fn read(item: &Json, reader: &mut Reader<'_>) -> Option<ItemTree> {
         }
         Some(value) => Some(vec![id(value)?]),
     };
+    let mut names = HashMap::new();
+    let mut menus = Vec::new();
+    if let Some(given) = item.get("menus").filter(|menus| **menus != Json::Null) {
+        let given = given.as_object().filter(|menus| menus.len() <= MAX_MENUS)?;
+        for (name, menu) in given {
+            names.insert(name.as_str(), menus.len() as u8);
+            menus.push(menus::read(menu, |icon| reader.icons.symbol(icon))?.into());
+        }
+    }
     let mut items = Items {
         room: reader.metadata,
         reader,
@@ -40,11 +52,13 @@ pub(super) fn read(item: &Json, reader: &mut Reader<'_>) -> Option<ItemTree> {
         ids: HashSet::new(),
         icons: Vec::new(),
         known: HashMap::new(),
+        menus: names,
     };
     items.list(list, None);
     Some(ItemTree {
         items: items.items.into(),
         icons: items.icons.into(),
+        menus: menus.into(),
         selected,
         multiple,
         scroll_x: flag(item, "scrollX"),
@@ -64,6 +78,8 @@ struct Items<'r, 'i, 'j> {
     icons: Vec<ButtonImage>,
     /// 各图标名称在 `icons` 中的序号，无法读取的为 `None`。
     known: HashMap<&'j str, Option<u16>>,
+    /// 各菜单的名称和序号。
+    menus: HashMap<&'j str, u8>,
 }
 
 impl<'j> Items<'_, '_, 'j> {
@@ -106,6 +122,8 @@ impl<'j> Items<'_, '_, 'j> {
             icon,
             mark: item.get("mark").and_then(Json::as_str).and_then(file_kind),
             count: integer(item.get("count"), 0.0, MAX_INTEGER),
+            menu: (item.get("menu").and_then(Json::as_str))
+                .and_then(|name| self.menus.get(name).copied()),
             tip: (tip.filter(|tip| !tip.trim().is_empty())).map(Arc::from),
             depth,
             parent,

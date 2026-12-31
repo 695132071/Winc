@@ -851,6 +851,8 @@ impl PluginPage {
             PageEvent::ClickItem { id, item, .. } | PageEvent::Expand { id, item, .. } => self
                 .item_tree(id)
                 .is_some_and(|items| items.find(item).is_some()),
+            PageEvent::NodeMenu { id, item, entry } => (self.node_menu(id, item.as_deref()))
+                .is_some_and(|menu| menu.iter().any(|own| *own.id == **entry && !own.disabled)),
             PageEvent::Click(id, _) if tree.contains(id) => {
                 matches!(self.action_of(id), Some(PageAction::Click(_)))
                     || tree

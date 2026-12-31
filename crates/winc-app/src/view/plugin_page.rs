@@ -547,6 +547,7 @@ fn draw_row(
             content,
             click,
             drop,
+            menu,
             selected,
             hover_reveal,
             full,
@@ -716,6 +717,10 @@ fn draw_row(
             }
             if let Some(id) = drop {
                 paint.push_drop(app, rect, id);
+            }
+            if let Some(id) = menu {
+                let menu = (paint.drawing_float, paint.hit(id.clone(), HitKind::Region));
+                app.hits.page_menus.push((rect.intersect(area), menu));
             }
         }
         RowKind::Heading(lines) => {

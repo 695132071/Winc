@@ -470,6 +470,7 @@ impl PluginPage {
             | PageEvent::ViewClick(id, _)
             | PageEvent::Click(id, _)
             | PageEvent::ClickItem { id, .. }
+            | PageEvent::NodeMenu { id, .. }
             | PageEvent::Expand { id, .. }
             | PageEvent::Submit { id, .. } => self.editing.persists(id, false),
             PageEvent::Change { id, .. } => self.editing.control(id, self.widget(id)),

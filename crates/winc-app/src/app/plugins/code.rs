@@ -802,6 +802,12 @@ impl App {
                 let params = click(&[("page", page), ("id", &id), ("item", &item)], modifiers);
                 self.code_send(plugin, "winc/click", params);
             }
+            PageEvent::NodeMenu { id, item, entry } => {
+                self.code_interacted(plugin);
+                let mut pairs = vec![("page", page), ("id", &id), ("entry", &entry)];
+                pairs.extend(item.as_deref().map(|item| ("item", item)));
+                self.code_send(plugin, "winc/nodeMenu", with_tab(&pairs));
+            }
             // 定位选中项时 Winc 也会展开上级，授权由用户操作的入口给出。
             PageEvent::Expand { id, item, open } => {
                 let mut params = with_tab(&[("page", page), ("id", &id), ("item", &item)]);

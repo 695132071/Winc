@@ -165,6 +165,8 @@ pub struct Hits {
     pub(crate) page_popovers: Vec<(Rect, std::ops::Range<usize>)>,
     /// 插件页面中接收放下的文件的输入框和容器，绘制时记录。
     pub(crate) page_drops: Vec<crate::app::plugins::page_input::PageDrop>,
+    /// 插件页面中有右键菜单的容器，内层的排在外层之前。元组的第一项表示是否在悬浮弹层中。
+    pub(crate) page_menus: Vec<(Rect, (bool, crate::app::plugins::page_input::PageHit))>,
     /// 只在指针进入图片时检查其中的热点。
     pub(crate) page_images: Vec<crate::app::plugins::page_input::ImageHit>,
     /// 插件页面中本帧绘制的可见图片区域，右键菜单据此提供「复制图片」。
@@ -382,6 +384,7 @@ impl Hits {
             plugin_page,
             page_popovers,
             page_drops,
+            page_menus,
             page_images,
             page_media,
             page_items,
@@ -485,6 +488,7 @@ impl Hits {
         plugin_page.clear();
         page_popovers.clear();
         page_drops.clear();
+        page_menus.clear();
         page_images.clear();
         page_media.clear();
         page_items.clear();

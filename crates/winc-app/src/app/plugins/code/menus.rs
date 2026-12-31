@@ -1,4 +1,4 @@
-//! 插件给出的菜单：各项的格式和读取。
+//! 插件给出的菜单：标注的菜单和页面节点的右键菜单共用同一格式。
 
 use super::messages::{plain, valid_id};
 use super::*;
@@ -17,6 +17,9 @@ pub(crate) struct MenuItem<I> {
     pub(in crate::app::plugins) icon: Option<I>,
     pub(in crate::app::plugins) disabled: bool,
 }
+
+/// 页面节点的右键菜单。
+pub(crate) type PageMenu = Arc<[MenuItem<PageIcon>]>;
 
 /// 菜单 `items` 占用的字节数，图标另计。
 pub(in crate::app::plugins) fn bytes<I>(items: &[MenuItem<I>]) -> usize {

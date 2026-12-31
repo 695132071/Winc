@@ -107,6 +107,8 @@ fn limits() -> Json {
         ("treeDepth", number(pages::MAX_TREE_DEPTH)),
         ("treeItemId", number(nodes::item_tree::MAX_ITEM_ID)),
         ("treeItemText", number(nodes::item_tree::MAX_ITEM_TEXT)),
+        ("treeMenus", number(nodes::item_tree::MAX_MENUS)),
+        ("nodeMenu", number(menus::MAX_ITEMS)),
         ("gap", Json::Number(nodes::MAX_GAP)),
         ("options", number(nodes::controls::MAX_OPTIONS)),
         ("dropdown", number(nodes::controls::MAX_DROPDOWN)),
@@ -287,6 +289,7 @@ pub(in crate::app::plugins::code) fn capabilities() -> Json {
                 "winc/click",
                 "winc/activate",
                 "winc/selectionMenu",
+                "winc/nodeMenu",
                 "winc/focused",
                 "winc/scrolled",
                 "winc/input",
@@ -389,7 +392,7 @@ pub(in crate::app::plugins::code) fn capabilities() -> Json {
                 ),
                 (
                     "box",
-                    "id direction gap children style selected maxHeight anchor grow align activate backdrop click drop reveal open float scroll",
+                    "id direction gap children style selected maxHeight anchor grow align activate backdrop click drop reveal open float scroll menu menu.id menu.title menu.icon menu.disabled",
                 ),
                 (
                     "tabs",
@@ -397,7 +400,7 @@ pub(in crate::app::plugins::code) fn capabilities() -> Json {
                 ),
                 (
                     "tree",
-                    "id selected scrollX items items.id items.text items.spans items.detail items.icon items.file items.mark items.count items.tooltip items.expanded items.expandable items.items",
+                    "id selected scrollX items items.id items.text items.spans items.detail items.icon items.file items.mark items.count items.tooltip items.expanded items.expandable items.items items.menu menus menus.id menus.title menus.icon menus.disabled",
                 ),
             ]),
         ),
@@ -436,6 +439,7 @@ pub(in crate::app::plugins::code) fn capabilities() -> Json {
                 ),
                 ("winc/activate", "page tab id version"),
                 ("winc/selectionMenu", "page tab id text node"),
+                ("winc/nodeMenu", "page tab id item entry version"),
                 ("winc/submit", "tab version"),
                 ("winc/key", "page tab id key"),
                 ("winc/paste", "page tab id mime data"),

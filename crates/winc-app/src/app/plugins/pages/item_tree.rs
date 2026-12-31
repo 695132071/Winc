@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 use winc_config::Json;
 
 use super::super::code::FileMark;
+use super::super::code::menus::{self, PageMenu};
 use super::{ButtonImage, NodeKind, PageState, PluginPage, Span, SpanStyle};
 
 /// 一个页面中各树形列表合计最多的项数。
@@ -46,6 +47,8 @@ pub(crate) struct TreeItem {
     pub mark: Option<FileMark>,
     /// 右端的计数。
     pub count: Option<u64>,
+    /// 右键菜单在 [`ItemTree::menus`] 中的序号。
+    pub menu: Option<u8>,
     /// 悬停时的提示。
     pub tip: Option<Arc<str>>,
     /// 所在的层，从 0 起。
@@ -79,6 +82,8 @@ pub(crate) struct ItemTree {
     pub items: Arc<[TreeItem]>,
     /// 各项用到的图标，不重复。
     pub icons: Arc<[ButtonImage]>,
+    /// 各项用到的右键菜单。
+    pub menus: Arc<[PageMenu]>,
     /// 插件给出的选中项的标识，为空时不选中任何项。没有给出时为 `None`。
     pub selected: Option<Vec<Arc<str>>>,
     /// 是否可以选中多项，由插件以数组给出选中项时为真。
@@ -130,7 +135,11 @@ impl ItemTree {
             })
             .sum();
         let selected = self.selected.iter().flatten().map(|id| shared(id));
-        items + selected.sum::<usize>() + self.icons.iter().map(ButtonImage::bytes).sum::<usize>()
+        let menus: usize = self.menus.iter().map(|menu| menus::bytes(menu)).sum();
+        items
+            + menus
+            + selected.sum::<usize>()
+            + self.icons.iter().map(ButtonImage::bytes).sum::<usize>()
     }
 }
 
@@ -476,6 +485,26 @@ impl PluginPage {
             NodeKind::Tree(tree) => Some(tree),
             _ => None,
         }
+    }
+
+    /// 显示出来的节点 `id` 的右键菜单。`item` 为树形列表中的一项时返回这一项的菜单。
+    pub(in crate::app::plugins) fn node_menu(
+        &self,
+        id: &str,
+        item: Option<&str>,
+    ) -> Option<&PageMenu> {
+        let PageState::Ready(content) = &self.state else {
+            return None;
+        };
+        match (&content.visible(id, &self.view)?.kind, item) {
+            (NodeKind::Box { menu, .. }, None) => Some(menu),
+            (NodeKind::Tree(tree), Some(item)) => {
+                let menu = tree.items[tree.find(item)?].menu?;
+                tree.menus.get(usize::from(menu))
+            }
+            _ => None,
+        }
+        .filter(|menu| !menu.is_empty())
     }
 
     /// 内容变化之后核对各树形列表的状态，返回选中项因此改变的列表和要告知插件的选中项。

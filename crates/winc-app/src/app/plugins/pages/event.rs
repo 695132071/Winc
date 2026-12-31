@@ -34,6 +34,15 @@ pub(crate) enum PageEvent {
         /// 按住的修饰键。
         modifiers: ModifiersState,
     },
+    /// 用户在节点 `id` 的右键菜单中选中了 `entry`。
+    NodeMenu {
+        /// 节点标识。
+        id: String,
+        /// 菜单属于树形列表的一项时，该项的标识。
+        item: Option<String>,
+        /// 菜单项的标识。
+        entry: String,
+    },
     /// 用户展开或收起了树形列表 `id` 中的项 `item`。
     Expand {
         /// 列表标识。

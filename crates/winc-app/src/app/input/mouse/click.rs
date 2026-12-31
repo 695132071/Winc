@@ -170,6 +170,7 @@ impl App {
         let overlay = matches!(
             target,
             Target::Blocked
+                | Target::PagePopover
                 | Target::Notice(_)
                 | Target::NoticeButton(..)
                 | Target::NoticeClose(_)
@@ -714,6 +715,7 @@ impl App {
         // 分支。
         match target {
             Target::Blocked
+            | Target::PagePopover
             | Target::Notice(_)
             | Target::LspFix
             | Target::LspCopy
