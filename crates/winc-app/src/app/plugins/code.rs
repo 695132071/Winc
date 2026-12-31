@@ -810,20 +810,30 @@ impl App {
                 pairs.extend(node.as_deref().map(|node| ("node", node)));
                 self.code_send(plugin, "winc/selectionMenu", with_tab(&pairs));
             }
-            PageEvent::Drop { id, paths, folders } => {
+            PageEvent::Drop { id, mut items } => {
                 self.code_interacted(plugin);
-                let paths = self.code_grant_files(plugin, &paths);
-                if paths.is_empty() && folders.is_empty() {
+                let paths = self.code_grant_files(plugin, &std::mem::take(&mut items.files));
+                if paths.is_empty() && items.is_empty() {
                     return;
                 }
                 let mut params = with_tab(&[("page", page), ("id", &id)]);
                 if let Json::Object(fields) = &mut params {
                     let list = paths.into_iter().map(Json::String).collect();
                     fields.insert("paths".into(), Json::Array(list));
-                    if !folders.is_empty() {
-                        let folders = folders.iter().map(|f| f.to_string_lossy().into_owned());
-                        let list = folders.map(Json::String).collect();
-                        fields.insert("folders".into(), Json::Array(list));
+                    if !items.folders.is_empty() {
+                        let folders = items.folders.iter();
+                        let list = folders.map(|f| Json::String(f.to_string_lossy().into_owned()));
+                        fields.insert("folders".into(), Json::Array(list.collect()));
+                    }
+                    for (key, items) in [
+                        ("remote", &items.remote),
+                        ("remoteFolders", &items.remote_folders),
+                    ] {
+                        let places = items.iter().map(|path| place::file_fields(Some(path)).1);
+                        let list: Vec<Json> = places.filter(|at| *at != Json::Null).collect();
+                        if !list.is_empty() {
+                            fields.insert(key.into(), Json::Array(list));
+                        }
                     }
                 }
                 self.code_send(plugin, "winc/drop", params);

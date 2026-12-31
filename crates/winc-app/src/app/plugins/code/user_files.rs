@@ -340,12 +340,57 @@ pub(in crate::app::plugins) fn usable(paths: &[PathBuf]) -> Vec<PathBuf> {
 
 /// 在 `paths` 中保留本机的文件夹，要求和数量上限同 [`usable`]。插件只得到路径，不因此可以读取其中的
 /// 文件。
-pub(in crate::app::plugins) fn folders(paths: &[PathBuf]) -> Vec<PathBuf> {
+fn folders(paths: &[PathBuf]) -> Vec<PathBuf> {
     paths
         .iter()
         .filter_map(|path| canonical_local(path, Kind::is_dir))
         .take(MAX_PATHS)
         .collect()
+}
+
+/// 放到页面上的各项。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Dropped {
+    /// 本机的普通文件，插件可以读取。
+    pub files: Vec<PathBuf>,
+    /// 本机的文件夹，插件只得到路径。
+    pub folders: Vec<PathBuf>,
+    /// 远端主机上的文件，插件只得到主机和路径。
+    pub remote: Vec<PathBuf>,
+    /// 远端主机上的文件夹，插件只得到主机和路径。
+    pub remote_folders: Vec<PathBuf>,
+}
+
+impl Dropped {
+    /// 把放下的 `paths` 按位置和种类分开，每种至多 [`MAX_PATHS`] 个，其余的项略去。会访问远端
+    /// 主机，须在后台调用。
+    pub(in crate::app::plugins) fn sort(paths: &[PathBuf]) -> Self {
+        let remote: Vec<&PathBuf> = (paths.iter())
+            .filter(|path| winc_backend::is_remote(path))
+            .collect();
+        let kinds = winc_backend::fs::metadata_many(&remote);
+        let of = |kind: fn(Kind) -> bool| {
+            (remote.iter().zip(&kinds))
+                .filter(|(_, found)| found.as_ref().is_ok_and(|m| kind(m.kind)))
+                .map(|(path, _)| path.to_path_buf())
+                .take(MAX_PATHS)
+                .collect()
+        };
+        Self {
+            files: usable(paths),
+            folders: folders(paths),
+            remote: of(Kind::is_file),
+            remote_folders: of(Kind::is_dir),
+        }
+    }
+
+    /// 是否没有可以交给插件的项。
+    pub(in crate::app::plugins) fn is_empty(&self) -> bool {
+        self.files.is_empty()
+            && self.folders.is_empty()
+            && self.remote.is_empty()
+            && self.remote_folders.is_empty()
+    }
 }
 
 impl App {
@@ -381,7 +426,8 @@ impl App {
             result: receive,
         });
         let proxy = self.link.proxy.clone();
-        winc_editor::background::spawn(move || {
+        // 放下的远端文件要等待主机应答。
+        winc_editor::background::spawn_blocking(move || {
             if send.send(work()).is_ok()
                 && let Some(proxy) = proxy
             {

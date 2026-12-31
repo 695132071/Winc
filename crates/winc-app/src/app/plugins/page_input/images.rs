@@ -4,7 +4,7 @@ use crate::field::{DeferredEdit, FieldValue};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
-use super::super::code::user_files::{self, MAX_PASTED};
+use super::super::code::user_files::{self, Dropped, MAX_PASTED};
 use super::super::pages::MAX_IMAGE;
 use super::*;
 use crate::app::editor::clipboard::ClipImage;
@@ -22,7 +22,7 @@ pub(in crate::app::plugins) struct Paste {
 pub(in crate::app::plugins) enum Content {
     Paste(Paste),
     /// 放下的文件和文件夹。
-    Drop(Vec<PathBuf>, Vec<PathBuf>),
+    Drop(Dropped),
 }
 
 impl App {
@@ -52,16 +52,10 @@ impl App {
         mut deliver: impl FnMut(&mut Self, PageEvent),
     ) -> Option<FieldValue> {
         match content {
-            Content::Drop(paths, folders) => {
-                if !paths.is_empty() || !folders.is_empty() {
-                    deliver(
-                        self,
-                        PageEvent::Drop {
-                            id: id.to_owned(),
-                            paths,
-                            folders,
-                        },
-                    );
+            Content::Drop(items) => {
+                if !items.is_empty() {
+                    let id = id.to_owned();
+                    deliver(self, PageEvent::Drop { id, items });
                 }
             }
             Content::Paste(paste) => {
@@ -278,7 +272,7 @@ impl App {
         }
     }
 
-    /// 把放到页面 `doc` 的节点 `id` 上的 `paths` 发给插件，其中不是本机普通文件或文件夹的项略去。
+    /// 把放到页面 `doc` 的节点 `id` 上的 `paths` 发给插件，其中不是普通文件或文件夹的项略去。
     pub(in crate::app) fn send_page_drop(
         &mut self,
         doc: DocumentId,
@@ -297,7 +291,7 @@ impl App {
         }
         paths.truncate(user_files::MAX_CANDIDATES);
         self.prepare_page_files(plugin, doc, id, false, None, move || {
-            Content::Drop(user_files::usable(&paths), user_files::folders(&paths))
+            Content::Drop(Dropped::sort(&paths))
         });
     }
 }
