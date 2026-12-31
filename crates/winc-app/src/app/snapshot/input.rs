@@ -198,3 +198,54 @@ fn status_bar_popovers_close_on_reclick_blank_area_and_other_status_items() {
     }
 }
 
+#[test]
+fn problems_button_collapses_drawer_when_only_deferred_session_terminals_exist() {
+    use crate::app::BarButtonId;
+    use winc_keymap::Action;
+
+    let mut app = blank_app(false);
+    app.config.lsp_enabled = Some(true);
+    app.config.lsp_problems = Some(true);
+    app.config.terminal_enabled = Some(true);
+    // 模拟重开工作区时保存的终端会话尚在 `want` 中等待，辅助进程尚未启动。
+    app.terminal.want = vec![b"/remote/work".to_vec()];
+    paint(&mut app);
+
+    let button = app
+        .bar_button_rect(BarButtonId::Builtin(Action::ToggleProblems))
+        .expect("problems button should be painted");
+    let pt = (button.x + button.w / 2.0, button.y + button.h / 2.0);
+
+    // 首次点击展开底部抽屉并显示「问题」标签。
+    click(&mut app, pt);
+    app.terminal.primary.motion = None;
+    paint(&mut app);
+    assert!(app.problems_tab_shown());
+    assert!(app.terminal.primary.open);
+    assert!(app.layout.terminal.h > 0.0);
+
+    // 再次点击应关闭「问题」标签并收起空抽屉，同时保留延后恢复的终端会话。
+    click(&mut app, pt);
+    app.terminal.primary.motion = None;
+    paint(&mut app);
+    assert!(!app.problems_tab_open());
+    assert!(!app.terminal.primary.open);
+    assert_eq!(app.layout.terminal.h, 0.0);
+    assert_eq!(app.terminal.want, vec![b"/remote/work".to_vec()]);
+
+    // 对照：存在真实已打开终端标签时，再次点击仅关闭「问题」并保留底部抽屉显示终端。
+    app.terminal.tabs.push(crate::app::terminal::TermTab::new(
+        1,
+        winc_pty::protocol::Size::default(),
+    ));
+    paint(&mut app);
+    click(&mut app, pt);
+    app.terminal.primary.motion = None;
+    paint(&mut app);
+    assert!(app.problems_tab_shown());
+    click(&mut app, pt);
+    app.terminal.primary.motion = None;
+    paint(&mut app);
+    assert!(!app.problems_tab_open());
+    assert!(app.terminal.primary.open);
+}
