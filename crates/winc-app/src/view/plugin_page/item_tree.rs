@@ -49,7 +49,7 @@ pub(super) fn draw(
         .and_then(|page| page.view.trees.get_mut(id))
     {
         ringed &= state.selected().is_none();
-        if !paint.background {
+        if !paint.background && paint.save_offsets {
             state.view_h = area.h;
         }
     }
@@ -100,12 +100,8 @@ pub(super) fn draw(
         widest = widest.max(width);
 
         let hit = PageHit {
-            stamp: paint.stamp,
-            doc: paint.doc,
-            id: Arc::clone(id),
-            url: None,
-            kind: HitKind::TreeRow(app.hits.page_items.len()),
             tip: item.tip.clone(),
+            ..paint.hit(id.clone(), HitKind::TreeRow(app.hits.page_items.len()))
         };
         let bounds = match flush {
             true => place.rect,
@@ -117,17 +113,18 @@ pub(super) fn draw(
     if !rows.tree.scroll_x {
         return;
     }
-    let state = (app.plugin_page_mut(paint.doc)).and_then(|page| page.view.trees.get_mut(id));
-    if let Some(state) = state {
-        state.widest = (widest, ui);
-    }
     let max = (widest - w).max(0.0);
-    // 列表变宽或内容变短之后，滚动位置随范围收回。
-    if offset > max && paint.save_offsets {
-        if let Some(page) = app.plugin_page_mut(paint.doc) {
-            page.view.sync_offset(id, max, max, false);
+    // 续排时可能仍在绘制旧列表，不能把它的宽度和偏移写入新列表。
+    if paint.save_offsets
+        && let Some(page) = app.plugin_page_mut(paint.doc)
+    {
+        if let Some(state) = page.view.trees.get_mut(id) {
+            state.widest = (widest, ui);
         }
-        app.request_redraw();
+        if offset > max {
+            page.view.sync_offset(id, max, max, false);
+            app.request_redraw();
+        }
     }
     let offset = offset.min(max);
     let track = Rect::new(x, slot.y, w, slot.h).intersect(area);

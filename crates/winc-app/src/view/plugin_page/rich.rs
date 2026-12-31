@@ -104,7 +104,7 @@ pub(super) fn draw_rich(
                     paint.ring,
                 );
             }
-            push_link(app, (band, area), paint.doc, target);
+            paint.push_link(app, band, target);
         }
     }
 }

@@ -179,9 +179,7 @@ impl PageLayouts {
     ) -> impl Iterator<Item = &PageBar> {
         self.entries
             .iter()
-            .filter(move |layout| {
-                layout.doc == doc && layout.key.revision == revision && layout.key.view == view
-            })
+            .filter(move |layout| layout.doc == doc && layout.display_version() == (revision, view))
             .flat_map(|layout| &layout.bars.items)
     }
 

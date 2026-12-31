@@ -4,7 +4,7 @@ use super::*;
 
 use crate::app::plugins::pages::{InputUpdate, MAX_NODES, PluginPage, PluginPages};
 
-/// 内嵌图片合计不超过这个字节数的页面在新内容排好之前继续显示旧内容，超过时立即释放旧图片。
+/// 分帧排版时可随旧布局保留的内嵌静态图片总字节数。动画的播放位置只适用于当前帧序列。
 const KEPT_IMAGES: usize = 1 << 20;
 
 /// 同一轮读取和续传共用配额，单棵树可独占一轮。
@@ -637,7 +637,8 @@ impl App {
                     continue;
                 }
                 if (delivery.discard_media || delivery.previous.is_none())
-                    && matches!(&open.state, PageState::Ready(old) if old.image_bytes() > KEPT_IMAGES)
+                    && matches!(&open.state, PageState::Ready(old)
+                        if old.animated || old.image_bytes() > KEPT_IMAGES)
                 {
                     if let Some(layout) = self.preview.pages.current(doc) {
                         layout.remember(tree, &mut open.view, open.scroll, open.focus.as_deref());
