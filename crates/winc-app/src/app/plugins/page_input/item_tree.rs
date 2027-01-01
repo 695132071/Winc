@@ -10,6 +10,16 @@ use super::*;
 /// 树形列表中的一项：所在页面、列表的标识和项的标识。
 pub(crate) type PageItem = (DocumentId, Arc<str>, Arc<str>);
 
+fn mouse_pick(modifiers: ModifiersState) -> Pick {
+    if App::command_modifier(modifiers) {
+        Pick::Toggle
+    } else if modifiers.shift_key() {
+        Pick::Range
+    } else {
+        Pick::Only
+    }
+}
+
 impl App {
     /// 页面 `doc` 上标识为 `id` 的列表和它的状态。
     fn page_tree(&self, doc: DocumentId, id: &str) -> Option<(ItemTree, &TreeState)> {
@@ -17,14 +27,13 @@ impl App {
         Some((page.item_tree(id)?.clone(), page.view.trees.get(id)?))
     }
 
-    /// 本帧第 `index` 个命中范围为列表的一行时，返回它所示的项。按下和松开据此核对是否为同一项。
-    pub(crate) fn page_tree_row(&self, index: usize, at: (f32, f32)) -> Option<PageItem> {
-        let (_, hit) = self.page_hit_at(index, at)?;
+    /// 命中树形列表的一行时，返回页面、列表和项的标识，供按下与松开时核对。
+    pub(crate) fn page_tree_row(&self, hit: &PageHit) -> Option<PageItem> {
         let HitKind::TreeRow(at) = hit.kind else {
             return None;
         };
         let (item, _) = self.hits.page_items.get(at)?;
-        Some((hit.doc, hit.id, Arc::clone(item)))
+        Some((hit.doc, Arc::clone(&hit.id), Arc::clone(item)))
     }
 
     /// 命中范围 `hit` 所在的行没有完整显示时，返回完整的名称和说明。`at` 是本帧各行中的序号。
@@ -40,55 +49,66 @@ impl App {
 
     /// 在列表的一行 `row` 上按下左键：立即选中，键盘焦点移到列表。松开时才算点击。
     ///
-    /// 可以选中多项的列表中，`⌘` 单击把这一行加入或移出选区，`⇧` 单击选中从上次单击的行到
-    /// 这一行，这两种只改选区。
+    /// 多选时，按住主修饰键单击增减选区，按住 Shift 单击从起点延伸到当前行。两者都不切换展开状态。
     pub(in crate::app) fn press_tree_row(&mut self, row: &PageItem) {
-        let pick = match (self.command_held(), self.pointer.modifiers.shift_key()) {
-            (true, _) => Pick::Toggle,
-            (_, true) => Pick::Range,
-            _ => Pick::Only,
+        let (doc, id, item) = row;
+        let Some((tree, at, _)) = self
+            .plugin_page(*doc)
+            .and_then(|p| p.visible_tree_item(id, item))
+        else {
+            return;
         };
-        self.pick_tree_row(row, pick);
+        if self.page_visible(*doc) {
+            self.pick_tree_row(
+                *doc,
+                id,
+                tree.clone(),
+                at,
+                mouse_pick(self.pointer.modifiers),
+            );
+        }
     }
 
-    /// 以方式 `pick` 选中列表的一行 `row`，键盘焦点移到列表。
-    pub(super) fn pick_tree_row(&mut self, row: &PageItem, pick: Pick) {
-        let (doc, id, item) = row;
-        let Some((tree, _)) = self.page_tree(*doc, id) else {
-            return;
-        };
-        let Some(at) = tree.find(item).filter(|_| self.page_visible(*doc)) else {
-            return;
-        };
-        self.page_interaction(Some(*doc));
-        self.leave_page_field(*doc);
-        if self.preview_page() == Some(*doc) {
+    /// 选中列表的一行，键盘焦点移到列表。
+    pub(super) fn pick_tree_row(
+        &mut self,
+        doc: DocumentId,
+        id: &str,
+        tree: ItemTree,
+        at: usize,
+        pick: Pick,
+    ) {
+        self.page_interaction(Some(doc));
+        self.leave_page_field(doc);
+        if self.preview_page() == Some(doc) {
             self.focus_preview(true);
         }
-        self.set_focus(self.page_home_focus(*doc));
-        if let Some(page) = self.plugin_page_mut(*doc) {
+        self.set_focus(self.page_home_focus(doc));
+        if let Some(page) = self.plugin_page_mut(doc) {
             page.view.selection = None;
         }
-        self.select_tree_item(*doc, id, &tree, at, pick);
-        if let Some(state) = (self.plugin_page_mut(*doc)).and_then(|p| p.view.trees.get_mut(id)) {
-            state.adjusted = tree.multiple && pick != Pick::Only;
-        }
+        self.select_tree_item(doc, id, &tree, at, pick);
         self.report_page_focus();
     }
 
-    /// 点击了页面 `doc` 的列表 `id` 中的项 `item`（`mouse` 为真），或在它上面按了回车：选中它，
-    /// 展开或收起它的子项，然后通知插件。这一项已在选区中时选区不变，按下鼠标时只增减了选区则
-    /// 只通知插件。内容中已没有这一项时不做什么。
-    pub(super) fn click_tree_item(&mut self, doc: DocumentId, id: &str, item: &str, mouse: bool) {
-        let Some((tree, state)) = self.page_tree(doc, id) else {
+    /// 点击和键盘激活都通知插件。鼠标增减选区时不改变展开状态。
+    pub(super) fn click_tree_item(
+        &mut self,
+        doc: DocumentId,
+        id: &str,
+        item: &str,
+        mouse: Option<ModifiersState>,
+    ) {
+        let Some((tree, at, state)) = self
+            .plugin_page(doc)
+            .and_then(|p| p.visible_tree_item(id, item))
+        else {
             return;
         };
-        let Some(at) = tree.find(item) else {
-            return;
-        };
+        let tree = tree.clone();
         let item = &tree.items[at];
-        let adjusted = mouse && state.adjusted;
-        if !adjusted && !state.picked(item) {
+        let adjusted = tree.multiple && mouse.is_some_and(|m| mouse_pick(m) != Pick::Only);
+        if !adjusted && !state.picked(at) {
             self.select_tree_item(doc, id, &tree, at, Pick::Only);
         }
         if !adjusted && item.expandable {
@@ -97,7 +117,7 @@ impl App {
         let event = PageEvent::ClickItem {
             id: id.to_owned(),
             item: item.id.to_string(),
-            modifiers: self.pointer.modifiers,
+            modifiers: mouse.unwrap_or(self.pointer.modifiers),
         };
         self.send_page_event(doc, event);
     }
@@ -111,7 +131,7 @@ impl App {
         at: usize,
         pick: Pick,
     ) {
-        self.change_tree_selection(doc, id, tree, |state| state.select(tree, at, pick));
+        self.change_tree_selection(doc, id, |state| state.select(tree, at, pick));
     }
 
     /// 选中页面 `doc` 中键盘焦点所在的列表显示出来的全部项，返回焦点是否在可以选中多项的列表上。
@@ -123,16 +143,15 @@ impl App {
         let Some((tree, _)) = self.page_tree(doc, &id).filter(|(tree, _)| tree.multiple) else {
             return false;
         };
-        self.change_tree_selection(doc, &id, &tree, |state| state.select_all(&tree));
+        self.change_tree_selection(doc, &id, |state| state.select_all(&tree));
         true
     }
 
-    /// 以 `change` 改变 `tree` 的选中项，键盘焦点移到列表。`change` 返回真时告知插件。
+    /// 以 `change` 改变列表的选中项，键盘焦点移到列表。`change` 返回真时告知插件。
     fn change_tree_selection(
         &mut self,
         doc: DocumentId,
         id: &str,
-        tree: &ItemTree,
         change: impl FnOnce(&mut TreeState) -> bool,
     ) {
         let Some(page) = self.plugin_page_mut(doc) else {
@@ -140,10 +159,8 @@ impl App {
         };
         page.focus = Some(id.to_owned());
         let plugin = (!page.detached()).then(|| page.plugin.clone());
-        let state = page.view.trees.get_mut(id);
-        let value = state.and_then(|state| change(state).then(|| state.value(tree)));
-        if let Some(value) = value {
-            self.queue_page_selection(doc, Arc::from(id), value);
+        if page.view.trees.get_mut(id).is_some_and(change) {
+            self.queue_page_selection(doc, Arc::from(id), None);
             if let Some(plugin) = plugin {
                 self.code_interacted(&plugin);
             }
@@ -151,8 +168,13 @@ impl App {
         self.request_redraw();
     }
 
-    /// 把节点 `id` 的选中项 `value` 留待以 `winc/change` 合并发送，属性为 `selected`。
-    pub(super) fn queue_page_selection(&mut self, doc: DocumentId, id: Arc<str>, value: Json) {
+    /// 标签组直接给出索引，树形列表在发出时才读取选区。
+    pub(super) fn queue_page_selection(
+        &mut self,
+        doc: DocumentId,
+        id: Arc<str>,
+        value: Option<Json>,
+    ) {
         let Some(plugins) = self.plugins.as_mut() else {
             return;
         };
@@ -179,10 +201,9 @@ impl App {
             return;
         };
         let open = state.toggle(item);
-        let gathered = state.gather(tree, at).then(|| state.value(tree));
         page.view.revision += 1;
-        if let Some(value) = gathered {
-            self.queue_page_selection(doc, Arc::from(id), value);
+        if !open && state.gather(tree) {
+            self.queue_page_selection(doc, Arc::from(id), None);
         }
         let (id, item) = (id.to_owned(), item.id.to_string());
         self.send_page_event(doc, PageEvent::Expand { id, item, open });
@@ -194,13 +215,16 @@ impl App {
         let Some((tree, state)) = self.page_tree(doc, id) else {
             return;
         };
-        let parent = |at: usize| tree.items[at].parent.map(|at| at as usize);
-        let selected = state.selected().and_then(|item| tree.find(item));
-        let closed: Vec<usize> = std::iter::successors(selected.and_then(parent), |&at| parent(at))
-            .filter(|&at| !state.is_open(&tree.items[at]))
+        let Some(at) = state.cursor_in(&tree) else {
+            return;
+        };
+        let closed: Vec<_> = tree
+            .ancestors(at)
+            .skip(1)
+            .filter(|&i| !state.is_open(&tree.items[i as usize]))
             .collect();
-        for at in closed {
-            self.toggle_tree_item(doc, id, &tree, at);
+        for i in closed {
+            self.toggle_tree_item(doc, id, &tree, i as usize);
         }
     }
 
@@ -250,9 +274,7 @@ impl App {
             Key::Named(NamedKey::End) => last,
             Key::Named(NamedKey::ArrowRight) if open => (row + 1).min(last),
             Key::Named(NamedKey::ArrowLeft) if !open => {
-                let parent = item
-                    .parent
-                    .and_then(|at| rows.iter().position(|&r| r == at));
+                let parent = item.parent.and_then(|at| rows.binary_search(&at).ok());
                 parent.unwrap_or(row)
             }
             Key::Named(NamedKey::ArrowLeft | NamedKey::ArrowRight) => {
@@ -268,7 +290,7 @@ impl App {
             }
             _ if space || *key == Key::Named(NamedKey::Enter) => {
                 if current.is_some() {
-                    self.click_tree_item(doc, &id, &item.id, false);
+                    self.click_tree_item(doc, &id, &item.id, None);
                     self.reveal_page_focus(doc, &id);
                 }
                 return true;
@@ -276,12 +298,15 @@ impl App {
             Key::Named(NamedKey::Escape) if state.several() => row,
             _ => return false,
         };
-        let arrow = matches!(key, Key::Named(NamedKey::ArrowLeft | NamedKey::ArrowRight));
-        let pick = match self.pointer.modifiers.shift_key() && !arrow {
+        let extend = !matches!(
+            key,
+            Key::Named(NamedKey::ArrowLeft | NamedKey::ArrowRight | NamedKey::Escape)
+        );
+        let pick = match self.pointer.modifiers.shift_key() && extend {
             true => Pick::Range,
             false => Pick::Only,
         };
-        if current != Some(next) || state.several() {
+        if current != Some(next) || state.several() || !state.picked(at) {
             self.select_tree_item(doc, &id, &tree, rows[next] as usize, pick);
         }
         self.reveal_page_focus(doc, &id);

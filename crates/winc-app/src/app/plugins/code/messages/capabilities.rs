@@ -435,7 +435,7 @@ pub(in crate::app::plugins::code) fn capabilities() -> Json {
                 ("winc/pageMoved", "page tab path remote width height"),
                 (
                     "winc/click",
-                    "tab id item url version view snapshot position modifiers",
+                    "page tab id item url version view snapshot position modifiers",
                 ),
                 ("winc/activate", "page tab id version"),
                 ("winc/selectionMenu", "page tab id text node"),
@@ -458,7 +458,7 @@ pub(in crate::app::plugins::code) fn capabilities() -> Json {
                 ),
                 ("winc/scrollEditor", "document line place applied"),
                 ("winc/input", "tab version"),
-                ("winc/change", "tab item version"),
+                ("winc/change", "page tab id property value item version"),
                 ("winc/viewLayout", "view snapshot page tab id input"),
                 (
                     "winc/viewTile",

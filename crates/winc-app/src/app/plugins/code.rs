@@ -768,6 +768,13 @@ impl App {
                 property,
                 value,
             } => {
+                if property == "selected"
+                    && let Some(state) = tab
+                        .and_then(|doc| self.plugin_page_mut(doc))
+                        .and_then(|page| page.view.trees.get_mut(id.as_str()))
+                {
+                    state.sent(&value);
+                }
                 // 定时递增也发送改动，操作权限只在手动改变控件时授予。
                 let mut params = with_tab(&[("page", page), ("id", &id), ("property", property)]);
                 if let Json::Object(fields) = &mut params {

@@ -848,7 +848,8 @@ impl PluginPage {
             PageEvent::Activate(id) => tree
                 .visible(id, &self.view)
                 .is_some_and(|n| n.kind.activatable()),
-            PageEvent::ClickItem { id, item, .. } | PageEvent::Expand { id, item, .. } => self
+            PageEvent::ClickItem { id, item, .. } => self.visible_tree_item(id, item).is_some(),
+            PageEvent::Expand { id, item, .. } => self
                 .item_tree(id)
                 .is_some_and(|items| items.find(item).is_some()),
             PageEvent::NodeMenu { id, item, entry } => (self.node_menu(id, item.as_deref()))

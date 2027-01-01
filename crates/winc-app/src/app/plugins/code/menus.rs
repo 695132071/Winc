@@ -27,19 +27,39 @@ pub(in crate::app::plugins) fn bytes<I>(items: &[MenuItem<I>]) -> usize {
     size_of_val(items) + items.iter().map(text).sum::<usize>()
 }
 
+/// 页面菜单的图标直接保存在菜单项中，内置图标不另占空间。
+pub(in crate::app::plugins) fn page_bytes(menu: &PageMenu) -> usize {
+    let svg = menu.iter().filter_map(|item| match &item.icon {
+        Some(PageIcon::Svg(icon)) => Some(icon.bytes()),
+        _ => None,
+    });
+    bytes(menu) + svg.sum::<usize>()
+}
+
 /// 读取菜单 `value`，以 `icon` 读取各项的图标。不是数组、项数过多或有一项无效时为 `None`。
 pub(super) fn read<I>(
     value: &Json,
     mut icon: impl FnMut(&Json) -> Option<I>,
 ) -> Option<Box<[MenuItem<I>]>> {
-    (value.as_array()?.iter())
-        .map(|item| read_item(item, &mut icon))
-        .collect::<Option<Box<[_]>>>()
-        .filter(|menu| menu.len() <= MAX_ITEMS)
+    let items = value.as_array().filter(|items| items.len() <= MAX_ITEMS)?;
+    let mut ids = std::collections::HashSet::with_capacity(items.len());
+    items
+        .iter()
+        .map(|item| {
+            let id = item.get("id")?.as_str()?;
+            if !valid_id(id) || !ids.insert(id) {
+                return None;
+            }
+            read_item(item, id, &mut icon)
+        })
+        .collect()
 }
 
-fn read_item<I>(item: &Json, icon: impl FnMut(&Json) -> Option<I>) -> Option<MenuItem<I>> {
-    let id = item.get("id")?.as_str().filter(|id| valid_id(id))?;
+fn read_item<I>(
+    item: &Json,
+    id: &str,
+    icon: impl FnMut(&Json) -> Option<I>,
+) -> Option<MenuItem<I>> {
     let title = plain(item.get("title")?.as_str()?, MAX_TITLE, false);
     let title = title.trim();
     (!title.is_empty()).then_some(())?;

@@ -5,6 +5,7 @@ use super::super::code::menus::PageMenu;
 use super::super::pages::Pick;
 use super::super::sidebar_pages::PageTabSymbol;
 use super::*;
+use crate::app::hits::PageContext;
 use crate::app::input::context_menu::{MenuCommand, MenuEntry, MenuTarget};
 
 /// 弹出的节点菜单。
@@ -22,10 +23,11 @@ pub(crate) struct NodeMenu {
 impl NodeMenu {
     /// 各菜单项。
     pub(in crate::app) fn entries(&self) -> Vec<MenuEntry> {
-        let entry = |(at, item): (usize, &super::super::code::menus::MenuItem<_>)| {
-            MenuEntry::Item(MenuCommand::PageOption(at), !item.disabled)
-        };
-        self.menu.iter().enumerate().map(entry).collect()
+        self.menu
+            .iter()
+            .enumerate()
+            .map(|(at, item)| MenuEntry::Item(MenuCommand::PageOption(at), !item.disabled))
+            .collect()
     }
 
     /// 第 `at` 项的标题。
@@ -35,7 +37,7 @@ impl NodeMenu {
 
     /// 第 `at` 项的图标。
     pub(in crate::app) fn icon(&self, at: usize) -> Option<PageTabSymbol> {
-        (self.menu.get(at)?.icon.clone()).map(PageTabSymbol::of)
+        self.menu.get(at)?.icon.clone().map(PageTabSymbol::of)
     }
 }
 
@@ -50,63 +52,62 @@ impl App {
         x: f32,
         y: f32,
     ) -> Option<MenuTarget> {
-        let mut field = false;
-        if let Some(index) = self.page_hit_index(x, y) {
-            if let Some(row) = self.page_tree_row(index, (x, y))
+        let hit = self
+            .page_hit_index(x, y)
+            .and_then(|index| self.page_hit_at(index, (x, y)));
+        if let Some((_, hit)) = &hit {
+            if let Some(row) = self.page_tree_row(hit)
                 && let Some(menu) = self.tree_row_menu(row)
             {
                 return Some(menu);
             }
-            let hit = self.page_hit_at(index, (x, y));
-            field = hit.is_some_and(|(_, hit)| matches!(hit.kind, HitKind::Field(_)));
-        }
-        if let Some(target) = self.page_image_context_target(doc, x, y) {
-            return Some(target);
-        }
-        if !field && !self.on_document_view(x, y) {
-            let menu = self.box_menu_at(doc, x, y);
-            if menu.is_some() {
-                return menu;
+            if matches!(hit.kind, HitKind::Field(_)) {
+                return self.page_copy_target(doc);
             }
         }
-        self.page_copy_target(doc)
+        // 浮层即使没有菜单，也会遮住下方的图片和容器。
+        let layer = self.hits.page_popover_at(x, y);
+        let hits = &self.hits.page_contexts;
+        let hits = layer.map_or(hits.as_slice(), |layer| &hits[layer.contexts.clone()]);
+        let target = hits
+            .iter()
+            .find(|(rect, owner, _)| *owner == doc && rect.contains(x, y));
+        match target.map(|(_, _, hit)| hit) {
+            Some(PageContext::Image(source)) => Some(MenuTarget::PageImage(doc, source.clone())),
+            Some(PageContext::Menu(id)) => self.box_menu(doc, id),
+            None if layer.is_some() => None,
+            _ => self.page_copy_target(doc),
+        }
     }
 
     /// 列表的一行 `row` 的菜单，有菜单时选中这一行。
     fn tree_row_menu(&mut self, row: PageItem) -> Option<MenuTarget> {
-        let (doc, id, item) = &row;
-        let page = self.plugin_page(*doc)?;
-        let menu = page.node_menu(id, Some(item))?.clone();
-        let tree = page.item_tree(id)?;
-        let own = &tree.items[tree.find(item)?];
-        if !page.view.trees.get(id)?.picked(own) {
-            self.pick_tree_row(&row, Pick::Only);
-        }
         let (doc, id, item) = row;
-        let item = Some(item);
+        let (tree, at, state) = self.plugin_page(doc)?.visible_tree_item(&id, &item)?;
+        let menu = tree.menu(at)?.clone();
+        if !state.picked(at) {
+            self.pick_tree_row(doc, &id, tree.clone(), at, Pick::Only);
+        }
         Some(MenuTarget::PageNode(Arc::new(NodeMenu {
             doc,
             id,
-            item,
+            item: Some(item),
             menu,
         })))
     }
 
-    /// 页面 `doc` 的 (`x`, `y`) 处最内层有菜单的容器的菜单，选中的文字在这个容器内时为 `None`。
-    fn box_menu_at(&self, doc: DocumentId, x: f32, y: f32) -> Option<MenuTarget> {
-        let float = self.hits.page_popover_at(x, y).is_some();
-        let (_, (_, hit)) = (self.hits.page_menus.iter())
-            .find(|(rect, (own, hit))| *own == float && hit.doc == doc && rect.contains(x, y))?;
+    /// 容器内选中了文字时，优先提供复制菜单。
+    fn box_menu(&self, doc: DocumentId, id: &Arc<str>) -> Option<MenuTarget> {
         let page = self.plugin_page(doc)?;
-        let menu = page.node_menu(&hit.id, None)?.clone();
+        let menu = page.node_menu(id, None)?.clone();
         if let PageState::Ready(tree) = &page.state
             && let Some(selection) = &page.view.selection
             && !selection.range().is_empty()
-            && selection.target.inside(tree, &hit.id)
+            && selection.target.inside(tree, id)
         {
-            return None;
+            return self.page_copy_target(doc);
         }
-        let id = Arc::clone(&hit.id);
+        let id = Arc::clone(id);
         Some(MenuTarget::PageNode(Arc::new(NodeMenu {
             doc,
             id,

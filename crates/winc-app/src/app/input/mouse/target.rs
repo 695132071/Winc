@@ -887,8 +887,8 @@ impl App {
         if let Some(action) = hit(&self.hits.placeholder, x, y) {
             return Target::Placeholder(action);
         }
-        if let Some((_, range)) = self.hits.page_popover_at(x, y) {
-            if let Some(index) = range.into_iter().find(|&i| {
+        if let Some(layer) = self.hits.page_popover_at(x, y) {
+            if let Some(index) = layer.controls.clone().find(|&i| {
                 self.hits.plugin_page.get(i).is_some_and(|(rect, _)| {
                     rect.contains(x, y) && self.page_hit_at(i, (x, y)).is_some()
                 })
