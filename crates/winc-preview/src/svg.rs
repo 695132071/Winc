@@ -986,7 +986,7 @@ fn units(
     Some(Affine([b[2], 0.0, 0.0, b[3], b[0], b[1]]))
 }
 
-/// 元素的链接只接受 XLink 和无命名空间的 href。
+/// 先读取 `xlink:href`，没有时读取无命名空间的 `href`。
 fn link_href<'a>(node: Node<'a, '_>) -> Option<&'a str> {
     node.attribute((XLINK, "href"))
         .or_else(|| plain_attr(node, "href"))
