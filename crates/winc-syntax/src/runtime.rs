@@ -375,7 +375,8 @@ impl Inner {
                     .lock()
                     .unwrap_or_else(PoisonError::into_inner);
                 inner.pending.fetch_sub(1, Ordering::AcqRel);
-                if matches!(*job, Job::Removed) {
+                // select_now 可能已经发布了结果。后台任务仍须结清计数，但不能再次使缓存失效。
+                if !matches!(*job, Job::Pending) {
                     return;
                 }
                 *job = compiled;
